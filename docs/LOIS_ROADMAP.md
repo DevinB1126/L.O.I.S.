@@ -1,135 +1,99 @@
-# LOIS v1 Roadmap
+# L.O.I.S. & I.G.N.I.S. Roadmap
 
-## Current Status
+_Last updated: 2026-12-05. Status reflects the `feature/ollama-scheduler-v1`
+branch (not yet merged to `main`)._
 
-LOIS is now a local AI assistant application with:
-
-- React HUD interface
-- Node/Express backend
-- Ollama local AI model
-- LOIS and IGNIS modes
-- Persistent memory
-- Conversation history
-- Goals
-- Calendar v1
-- Voice input
-- Voice output
-- LOIS blue theme
-- IGNIS red/orange theme
+Development follows small verified passes (v1A → verify → v1B → verify).
+See the project's vision doc for the full end-state architecture.
 
 ---
 
-## LOIS v1 Goal
+## Health check (2026-12-05)
 
-Build a local, voice-enabled personal AI assistant with memory, goals, calendar, and a futuristic HUD interface.
-
----
-
-## v1 Core Features
-
-### Completed
-
-- [x] Backend API
-- [x] Frontend HUD
-- [x] Local AI with Ollama
-- [x] LOIS identity
-- [x] IGNIS mode
-- [x] Memory v1
-- [x] Memory v2
-- [x] Conversation history
-- [x] Goals v1
-- [x] Calendar v1
-- [x] Voice input
-- [x] Voice output
-- [x] Agent-specific voice styling
-- [x] LOIS/IGNIS theme switching
+- Backend tests: 305 / 305 passing
+- `apps/api` production build (`tsc`): clean
+- `apps/web` production build (`tsc -b && vite build`): clean
+- Ollama models installed locally: `llama3.1` (chat), `nomic-embed-text` (embeddings)
 
 ---
 
-## Next Priorities
+## Implemented
 
-### 1. Living HUD
+### Foundation (June 2026 — v1 beta, on `main`)
+- [x] Express + TypeScript API, React + Vite HUD (monorepo)
+- [x] Local inference via Ollama, streaming chat responses
+- [x] LOIS / IGNIS agents with distinct themes and voices
+- [x] Voice input (Web Speech), voice output, stop speaking, voice state machine
+- [x] Living HUD: ambient states, animated orb, focused navigation views
+- [x] Goals v2: IDs, complete, delete
+- [x] Calendar v2: event deletion
+- [x] Memory v3 controls: fact deletion and management UI
+- [x] Conversation persistence and clearing
 
-- [ ] Real clock
-- [ ] Real date
-- [ ] Animated system status
-- [ ] Better AI core animation
-- [ ] Dynamic waveform states
-- [ ] Real CPU/RAM placeholders or local metrics later
-- [ ] Better responsive layout
+### Memory v2 (Sept 2026)
+- [x] Structured memory records: category, importance, pinned, source, scope, projectId
+- [x] Conservative automatic extraction + duplicate detection
+- [x] Hybrid lexical + semantic retrieval with local embeddings
+- [x] Embedding staleness tracking
+- [x] Search / edit / pin UI
+- [x] Migrations with backup snapshots and corrupt-file quarantine
 
-### 2. Goals v2
+### Projects v1A (Sept 2026)
+- [x] Projects as context boundaries (name, description, instructions, summary)
+- [x] Multiple chats per project with stable conversation IDs
+- [x] Project-scoped memory retrieval (global + current project, never other projects)
+- [x] Project-aware prompt assembly with labeled sections
 
-- [ ] Add goal IDs
-- [ ] Mark goals complete
-- [ ] Delete goals
-- [ ] Show completed goals separately
-- [ ] Prioritize goals
+### Documents v1A (Sept 2026)
+- [x] Upload + text extraction: PDF, DOCX, MD, TXT, JSON, CSV, source code
+- [x] Documents view, project assignment
 
-### 3. Calendar v2
+### Reasoning, Chat UX, Performance (Sept 2026)
+- [x] Prompt sections: SYSTEM / PROJECT / MEMORY / CONVERSATION / CURRENT USER REQUEST
+- [x] Markdown rendering, new composer, compact orb
+- [x] Dev request-pipeline timing, Ollama keep_alive and parameter tuning
+- [x] Ollama Scheduler v1: priority lanes so chat never waits behind background work
 
-- [ ] Better date parsing
-- [ ] Today/tomorrow filtering
-- [ ] Delete events
-- [ ] Mark events complete
-- [ ] Daily agenda summary
-
-### 4. Memory v3
-
-- [ ] Edit memory
-- [ ] Delete memory
-- [ ] Search memory
-- [ ] Categorize facts
-- [ ] Add memory confidence/source
-
-### 5. Voice v2
-
-- [ ] Better voice command parsing
-- [ ] Stop speaking button
-- [ ] Wake phrase later
-- [ ] Better TTS engine later
-
----
-
-## Later Versions
-
-### LOIS v2
-
-- Google Calendar integration
-- Reminders
-- Notifications
-- Weather
-- Desktop app shell
-- Local file search
-- Better voice engine
-
-### LOIS v3
-
-- Computer control
-- App launching
-- Smart home integration
-- Automation workflows
-- Background assistant mode
-
-### IGNIS Production
-
-- Code editing
-- Project file access
-- Terminal command execution
-- Git operations
-- Deployment support
-- Debugging workflows
+### Action Execution Layer v1 (Sept 2026)
+- [x] Typed actions: calendar.create/delete, goal.create/complete/delete, goals.replace, memory.create
+- [x] Deterministic action extraction (no extra LLM call), real date + recurrence parsing
+- [x] Single executor: success is only reported after a real mutation
+- [x] Out-of-band action results to the frontend; refresh only after success
 
 ---
 
-## Development Rule
+## Known issues / technical debt
 
-LOIS v1 should stay focused on:
+- [ ] Profile favoriteColor (canonical profile fields) not updating in Memory Snapshot
+- [ ] `memory.json` was committed in earlier history of a public repo (untracked as of 2026-12-05; history still contains it)
+- [ ] `feature/ollama-scheduler-v1` not merged to `main`
+- [ ] Deprecated non-streaming `/chat` route still present
 
-- Voice
-- Memory
-- Goals
-- Calendar
-- HUD experience
+---
 
-Anything related to smart home, robotics, full computer control, or production IGNIS should wait until after LOIS v1.
+## Next
+
+### 1. Documents v1B: document retrieval (RAG) — **next feature**
+- [ ] Chunk extracted text
+- [ ] Embed chunks as background-lane scheduler work
+- [ ] Project-scoped chunk retrieval (semantic + lexical)
+- [ ] Inject relevant chunks into the prompt's document-context section
+- [ ] Cite source document in answers
+- [ ] Re-index on document update/delete
+
+### 2. Then (pick one per pass)
+- [ ] Conversation search / semantic retrieval across a project's chats
+- [ ] Goals → Tasks (priority, due date, project, status)
+- [ ] Calendar: today/tomorrow views, daily agenda summary
+- [ ] Profile state fix (canonical fields)
+
+---
+
+## Later
+
+- **Agent layer:** tool registry, intent-based LOIS/IGNIS routing, permission levels, audit trail
+- **Execution layer (IGNIS):** file, terminal and git tools with approval gates
+- **Productivity:** notes, external calendar sync, email
+- **Voice v2:** local STT/TTS (whisper.cpp, Piper/Kokoro), interruption, wake word
+- **Ambient:** briefings, scheduled agents, real system telemetry
+- **Ecosystem:** desktop shell, home intelligence node, HALO/CATALYST integration
