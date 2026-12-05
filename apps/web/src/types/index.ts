@@ -217,4 +217,10 @@ export type DocumentRecord = {
    *  attached to any project. */
   projectId?: string | null;
   error?: string;
+  /** Documents v1B — whether the document is embedded and searchable in
+   *  chat. Absent on documents not yet seen by the indexer. */
+  indexStatus?: "pending" | "indexed" | "failed";
+  chunkCount?: number;
+  indexedAt?: string;
+  indexError?: string;
 };

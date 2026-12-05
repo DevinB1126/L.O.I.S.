@@ -3,6 +3,7 @@ import path from "path";
 import crypto from "crypto";
 import { DocumentFileType, fileTypeForExtension } from "./documentConfig";
 import { extractDocumentText, DocumentParseError } from "./documentTextExtractor";
+import { deleteChunkFile, __setChunksDirForTesting, __resetChunksDirForTesting } from "./documentChunkStore";
 
 // Documents v1A — local file ingestion, parsing, metadata, and document
 // management foundation.
@@ -28,6 +29,12 @@ import { extractDocumentText, DocumentParseError } from "./documentTextExtractor
 
 export type DocumentStatus = "ready" | "processing" | "error";
 
+/** Documents v1B — whether a document's chunks are embedded and searchable.
+ *  Separate from `status` (which is about text extraction): a document can
+ *  be "ready" (text extracted) but still "pending" indexing. Absent on
+ *  records created before v1B; the startup backfill fills it in. */
+export type DocumentIndexStatus = "pending" | "indexed" | "failed";
+
 export type DocumentRecord = {
   id: string;
   originalName: string;
@@ -48,14 +55,22 @@ export type DocumentRecord = {
   /** Projects v1A follow-up — null/undefined means a global document, not
    *  attached to any project. Set to a real project's id to scope a
    *  document to that project (see listDocuments' filter and
-   *  removeAllDocumentsFromProject). Purely organizational for now: no
-   *  RAG/embeddings/chunking is implied by this field. */
+   *  removeAllDocumentsFromProject). Documents v1B: also the retrieval
+   *  scope boundary — a project document is only ever searched from chats
+   *  in that same project (see documentRetriever). */
   projectId?: string | null;
   /** Internal only — a path RELATIVE to data/documents/, never an absolute
    *  OS path, and never sent to the frontend (see toPublicDocument /
    *  Objective 15's "do not expose arbitrary filesystem paths"). */
   storagePath?: string;
   error?: string;
+  /** Documents v1B — see DocumentIndexStatus. */
+  indexStatus?: DocumentIndexStatus;
+  /** Number of chunks stored for retrieval (set once indexed). */
+  chunkCount?: number;
+  indexedAt?: string;
+  /** Human-readable reason indexing failed, if it did. */
+  indexError?: string;
 };
 
 /** What actually leaves this module via the API — storagePath stripped. */
@@ -103,6 +118,8 @@ function defaultIndex(): DocumentIndex {
 export function initDocumentStorage(): void {
   fs.mkdirSync(getFilesDir(), { recursive: true });
   fs.mkdirSync(getExtractedDir(), { recursive: true });
+  // Documents v1B — chunk files live alongside files/ and extracted/.
+  fs.mkdirSync(path.join(getDataDir(), "chunks"), { recursive: true });
 
   if (!fs.existsSync(getIndexPath())) {
     writeIndex(defaultIndex());
@@ -129,7 +146,11 @@ function isValidDocumentRecord(value: unknown): value is DocumentRecord {
     typeof r.contentHash === "string" &&
     (r.projectId === undefined || r.projectId === null || typeof r.projectId === "string") &&
     (r.storagePath === undefined || typeof r.storagePath === "string") &&
-    (r.error === undefined || typeof r.error === "string")
+    (r.error === undefined || typeof r.error === "string") &&
+    (r.indexStatus === undefined || r.indexStatus === "pending" || r.indexStatus === "indexed" || r.indexStatus === "failed") &&
+    (r.chunkCount === undefined || typeof r.chunkCount === "number") &&
+    (r.indexedAt === undefined || typeof r.indexedAt === "string") &&
+    (r.indexError === undefined || typeof r.indexError === "string")
   );
 }
 
@@ -342,6 +363,8 @@ export async function addDocument(input: AddDocumentInput): Promise<PublicDocume
     fs.writeFileSync(path.join(getExtractedDir(), `${id}.txt`), text, "utf-8");
     record.status = "ready";
     record.textLength = text.length;
+    // Documents v1B — searchable only once the indexer has embedded it.
+    record.indexStatus = "pending";
   } catch (error) {
     // A parse failure still leaves a real document record (status:
     // "error") rather than silently discarding the upload or pretending
@@ -382,6 +405,9 @@ export function deleteDocument(id: string): boolean {
   const ext = path.extname(removedRecord.originalName).toLowerCase();
   safeUnlink(path.join(getFilesDir(), `${removedRecord.id}${ext}`));
   safeUnlink(path.join(getExtractedDir(), `${removedRecord.id}.txt`));
+  // Documents v1B — chunks and vectors go with the document; nothing about
+  // a deleted document can be retrieved afterwards.
+  deleteChunkFile(removedRecord.id);
 
   return true;
 }
@@ -408,6 +434,41 @@ export function removeAllDocumentsFromProject(projectId: string): number {
   });
 }
 
+export interface DocumentIndexState {
+  indexStatus: DocumentIndexStatus;
+  chunkCount?: number;
+  indexedAt?: string;
+  indexError?: string;
+}
+
+// Documents v1B — records the indexer's outcome on the document's metadata.
+// Only touches index-related fields (never content/status/projectId), and
+// only if the document still exists and still has the content the caller
+// indexed (expectedContentHash) — so a result computed for a deleted or
+// replaced document is dropped instead of being attached to the wrong one.
+export function setDocumentIndexState(
+  id: string,
+  state: DocumentIndexState,
+  expectedContentHash?: string
+): boolean {
+  return mutateIndex((index) => {
+    const record = index.documents.find((d) => d.id === id);
+    if (!record) return false;
+    if (expectedContentHash !== undefined && record.contentHash !== expectedContentHash) return false;
+
+    record.indexStatus = state.indexStatus;
+    record.chunkCount = state.chunkCount;
+    record.indexedAt = state.indexedAt;
+    record.indexError = state.indexError;
+
+    if (record.chunkCount === undefined) delete record.chunkCount;
+    if (record.indexedAt === undefined) delete record.indexedAt;
+    if (record.indexError === undefined) delete record.indexError;
+
+    return true;
+  });
+}
+
 function safeUnlink(filePath: string): void {
   try {
     if (fs.existsSync(filePath)) {
@@ -425,8 +486,12 @@ function safeUnlink(filePath: string): void {
 
 export function __setDocumentDataDirForTesting(dir: string): void {
   dataDir = dir;
+  // Documents v1B — keep chunk storage inside the same test directory, so
+  // a test that deletes a document can never touch real chunk files.
+  __setChunksDirForTesting(path.join(dir, "chunks"));
 }
 
 export function __resetDocumentDataDirForTesting(): void {
   dataDir = DEFAULT_DATA_DIR;
+  __resetChunksDirForTesting();
 }

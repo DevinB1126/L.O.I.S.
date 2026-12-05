@@ -79,11 +79,20 @@ export async function embedText(text: string, signal?: AbortSignal): Promise<num
  * block reports which actually happened rather than always blaming the
  * timeout.
  */
-export async function embedTexts(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+export interface EmbedOptions {
+  /** Overrides the default request timeout. Documents v1B: background
+   *  document indexing embeds many long chunks per request and is never on
+   *  a user's critical path, so it uses a much longer timeout than the
+   *  interactive query-embedding default. */
+  timeoutMs?: number;
+}
+
+export async function embedTexts(texts: string[], signal?: AbortSignal, options: EmbedOptions = {}): Promise<number[][]> {
   if (texts.length === 0) return [];
 
+  const timeoutMs = options.timeoutMs ?? EMBEDDING_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), EMBEDDING_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let timedOut = false;
   const onTimeout = () => {
     timedOut = true;
@@ -112,7 +121,7 @@ export async function embedTexts(texts: string[], signal?: AbortSignal): Promise
   } catch (error) {
     if (isAbortError(error)) {
       if (timedOut) {
-        throw new EmbeddingRequestError(`Ollama embedding request timed out after ${EMBEDDING_TIMEOUT_MS}ms`);
+        throw new EmbeddingRequestError(`Ollama embedding request timed out after ${timeoutMs}ms`);
       }
       // Aborted by the caller-supplied signal (scheduler preemption or an
       // external cancellation), not by the timeout — rethrow as-is so

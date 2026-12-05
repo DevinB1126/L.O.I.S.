@@ -74,7 +74,8 @@ export type OllamaTaskType =
   | "chat-stream" // streamOllamaResponse, streaming /chat/stream (LOIS or IGNIS)
   | "query-embedding" // embedText for the CURRENT user message during retrieval
   | "memory-extraction" // askOllama inside extractMemoryCandidates (background)
-  | "memory-embed"; // embedText/embedTexts for saving/backfilling memory vectors (background)
+  | "memory-embed" // embedText/embedTexts for saving/backfilling memory vectors (background)
+  | "document-embed"; // Documents v1B: embedTexts for document chunk indexing (background)
 
 type Lane = "generate" | "embed";
 
@@ -89,6 +90,7 @@ const TASK_LANE: Record<OllamaTaskType, Lane> = {
   "memory-extraction": "generate",
   "query-embedding": "embed",
   "memory-embed": "embed",
+  "document-embed": "embed",
 };
 
 const MAX_CONCURRENT: Record<Lane, number> = {

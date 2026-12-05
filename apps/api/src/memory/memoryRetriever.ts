@@ -181,6 +181,10 @@ export interface MemoryRetrievalResult {
    *  retrieval fell back to lexical-only (Objective 12). Exposed for tests
    *  and debug logging, not for the prompt itself. */
   semanticAvailable: boolean;
+  /** Documents v1B — the query embedding computed for this message (null
+   *  when unavailable), returned so document retrieval can reuse it instead
+   *  of embedding the same message a second time. */
+  queryVector: number[] | null;
 }
 
 // ============================================================
@@ -241,7 +245,9 @@ const SYNONYM_EXPANSIONS: Record<string, string[]> = {
   ux: ["experience"],
 };
 
-function tokenize(text: string): Set<string> {
+// Documents v1B — exported so document retrieval uses the exact same
+// normalization (stopwords, synonyms, plurals) as memory retrieval.
+export function tokenize(text: string): Set<string> {
   const base = text
     .toLowerCase()
     .replace(/[^\w\s]/g, " ")
@@ -396,7 +402,7 @@ export async function retrieveRelevantMemories(
     timer?.mark("embeddingQuery");
     logRetrievalDebug(message, scored, memories.length, false);
     timer?.mark("memoryRetrieval");
-    return { selected: [], scored, semanticAvailable: false };
+    return { selected: [], scored, semanticAvailable: false, queryVector: null };
   }
 
   // Objective 6: exactly one embedding call per retrieval, for the query —
@@ -519,7 +525,7 @@ export async function retrieveRelevantMemories(
   logRetrievalDebug(message, scored, memories.length, semanticAvailable);
   timer?.mark("memoryRetrieval");
 
-  return { selected, scored, semanticAvailable };
+  return { selected, scored, semanticAvailable, queryVector };
 }
 
 function describeEmbeddingError(error: unknown): string {

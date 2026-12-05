@@ -1,0 +1,275 @@
+// Documents v1B — finds the document excerpts (chunks) most relevant to the
+// current message, within the current chat's scope, for prompt injection.
+//
+// Scope (hard eligibility boundary, applied before any scoring):
+//   - project chat → that project's documents + global documents
+//   - global chat  → global documents only
+//   A document belonging to a different project is never a candidate.
+//
+// Scoring mirrors memory retrieval's hybrid approach but is tuned for
+// longer text: lexical relevance is query COVERAGE (what fraction of the
+// question's terms appear in the chunk) rather than Jaccard, because a
+// 1,200-character chunk has far more terms than a question and Jaccard
+// would punish every chunk for being long.
+//
+// The query vector is passed in by the caller (computed once per message by
+// memory retrieval) — this module never calls Ollama itself.
+
+import { EMBEDDING_MODEL } from "../providers/embeddingProvider";
+import { cosineSimilarity } from "../memory/semanticSimilarity";
+import { tokenize } from "../memory/memoryRetriever";
+import { readChunkFile, StoredChunk } from "./documentChunkStore";
+import { listDocuments, PublicDocumentRecord } from "./documentService";
+
+export const DOCUMENT_RETRIEVAL_CONFIG = {
+  /** Most excerpts injected into one prompt. */
+  MAX_CHUNKS: 3,
+  /** Combined character budget for injected excerpt text (~650 tokens).
+   *  The chat context window is 6,144 tokens and inference may be on CPU,
+   *  so this is kept deliberately modest. */
+  MAX_CHARS: 2600,
+  /** At most this many excerpts from any one document, so one long file
+   *  can't crowd out every other relevant one. */
+  MAX_PER_DOCUMENT: 2,
+  /** Semantic floor (cosine, nomic-embed-text). Calibrated live on real
+   *  uploaded documents (best-matching ~1,100-char passage per document):
+   *    RELATED   — "What do I do at Planet Fitness?" 0.70, "What backend
+   *                tech does Valour use?" 0.71, "What is Valour about?"
+   *                0.66, "How does Valour handle multiplayer sync?" 0.61,
+   *                "How did I handle difficult customers at my gym job?"
+   *                0.61. Range: 0.61-0.71.
+   *    UNRELATED — capital of France, cookie recipe, bike tire, plan my
+   *                week, reverse a list in Python: 0.30-0.42; closest
+   *                near-miss was a same-domain-wrong-document pair
+   *                (Valour backend question vs the fitness doc) at 0.49.
+   *  A second live check on a list-heavy doc (the LOIS vision doc) found
+   *  the genuinely right section ("Human-in-the-Loop": "Before sending
+   *  communications...") at 0.545 and a related one (permission levels) at
+   *  0.53, so the floor sits at 0.52 — still above every unrelated pair
+   *  measured. RELATIVE_WINDOW below keeps borderline extras out when a
+   *  strong match exists. */
+  MIN_SEMANTIC_SCORE: 0.52,
+  /** Lexical path: at least this share of the question's words present
+   *  (counted per word — a plural variant never counts twice)... */
+  MIN_LEXICAL_COVERAGE: 0.5,
+  /** ...and at least this many distinct matching terms (so a one-word
+   *  question can't match every chunk that contains that word). */
+  MIN_LEXICAL_MATCHES: 2,
+  LEXICAL_WEIGHT: 0.4,
+  SEMANTIC_WEIGHT: 0.6,
+  /** Small ranking nudge for the current project's own documents over
+   *  equally relevant global ones. Never helps a chunk become eligible. */
+  PROJECT_BOOST: 0.03,
+  /** Backstop on the blended score. */
+  MIN_COMBINED_SCORE: 0.3,
+  /** Only excerpts scoring within this distance of the best excerpt are
+   *  injected — when one passage clearly answers the question, weaker
+   *  ones that merely cleared the floor don't pad the prompt. */
+  RELATIVE_WINDOW: 0.08,
+} as const;
+
+export interface RetrievedDocumentChunk {
+  documentId: string;
+  documentName: string;
+  chunkIndex: number;
+  /** Total chunks in the document, for "excerpt 3 of 12" labels. */
+  chunkCount: number;
+  text: string;
+  score: { lexical: number; semantic: number; final: number };
+}
+
+export interface RetrieveDocumentChunksOptions {
+  message: string;
+  /** Current chat's project id, or null for a global chat. */
+  projectId: string | null;
+  /** Query embedding from memory retrieval; null → lexical-only. */
+  queryVector: number[] | null;
+  maxChunks?: number;
+  maxChars?: number;
+  /** Test-only: supply candidate documents instead of reading the index. */
+  __documentsForTesting?: PublicDocumentRecord[];
+}
+
+export interface DocumentRetrievalResult {
+  selected: RetrievedDocumentChunk[];
+  /** How many documents were in scope and searchable. Debug/log use only. */
+  searchedDocuments: number;
+  /** How many chunks cleared the relevance floors. Debug/log use only. */
+  candidateChunks: number;
+}
+
+/** Scope filter — exported for direct testing. */
+export function filterDocumentsByScope(
+  documents: PublicDocumentRecord[],
+  projectId: string | null
+): PublicDocumentRecord[] {
+  return documents.filter((d) => {
+    const docProject = d.projectId ?? null;
+    if (docProject === null) return true; // global documents are always in scope
+    return projectId !== null && docProject === projectId;
+  });
+}
+
+export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOptions): DocumentRetrievalResult {
+  const {
+    message,
+    projectId,
+    queryVector,
+    maxChunks = DOCUMENT_RETRIEVAL_CONFIG.MAX_CHUNKS,
+    maxChars = DOCUMENT_RETRIEVAL_CONFIG.MAX_CHARS,
+  } = options;
+
+  const empty: DocumentRetrievalResult = { selected: [], searchedDocuments: 0, candidateChunks: 0 };
+
+  if (!message || message.trim().length === 0) return empty;
+
+  const documents = filterDocumentsByScope(options.__documentsForTesting ?? listDocuments(), projectId).filter(
+    (d) => d.status === "ready"
+  );
+
+  if (documents.length === 0) return empty;
+
+  const queryWords = queryWordTokens(message);
+  const candidates: RetrievedDocumentChunk[] = [];
+  let searchedDocuments = 0;
+
+  // The same file can be uploaded more than once (e.g. globally and into a
+  // project). Search one copy per content hash — the project copy when
+  // there is one — so duplicates never take up several excerpt slots.
+  const byContent = new Map<string, PublicDocumentRecord>();
+  for (const document of documents) {
+    const existing = byContent.get(document.contentHash);
+    if (!existing || ((existing.projectId ?? null) === null && (document.projectId ?? null) !== null)) {
+      byContent.set(document.contentHash, document);
+    }
+  }
+
+  for (const document of byContent.values()) {
+    const file = readChunkFile(document.id);
+
+    // Only trust chunks built from this exact content with the current
+    // embedding model. Anything else is stale and waits for re-indexing.
+    if (!file || file.contentHash !== document.contentHash || file.embeddingModel !== EMBEDDING_MODEL) continue;
+
+    searchedDocuments++;
+    const isProjectDocument = (document.projectId ?? null) !== null;
+
+    for (const chunk of file.chunks) {
+      const scored = scoreChunk(chunk, queryWords, queryVector);
+      if (!scored) continue;
+
+      const final = scored.final + (isProjectDocument ? DOCUMENT_RETRIEVAL_CONFIG.PROJECT_BOOST : 0);
+
+      candidates.push({
+        documentId: document.id,
+        documentName: document.displayName,
+        chunkIndex: chunk.index,
+        chunkCount: file.chunks.length,
+        text: chunk.text,
+        score: { lexical: scored.lexical, semantic: scored.semantic, final },
+      });
+    }
+  }
+
+  // Deterministic order: score, then document id, then chunk position.
+  candidates.sort((a, b) => {
+    if (b.score.final !== a.score.final) return b.score.final - a.score.final;
+    if (a.documentId !== b.documentId) return a.documentId.localeCompare(b.documentId);
+    return a.chunkIndex - b.chunkIndex;
+  });
+
+  const selected: RetrievedDocumentChunk[] = [];
+  const perDocument = new Map<string, number>();
+  let used = 0;
+  const cutoff = candidates.length > 0 ? candidates[0].score.final - DOCUMENT_RETRIEVAL_CONFIG.RELATIVE_WINDOW : 0;
+
+  for (const candidate of candidates) {
+    if (selected.length >= maxChunks) break;
+    if (candidate.score.final < cutoff) break;
+
+    const fromThisDocument = perDocument.get(candidate.documentId) ?? 0;
+    if (fromThisDocument >= DOCUMENT_RETRIEVAL_CONFIG.MAX_PER_DOCUMENT) continue;
+
+    // Higher-ranked excerpts get strict priority: once the budget is full,
+    // stop rather than hunting for a smaller lower-ranked one.
+    if (used + candidate.text.length > maxChars) break;
+
+    selected.push(candidate);
+    perDocument.set(candidate.documentId, fromThisDocument + 1);
+    used += candidate.text.length;
+  }
+
+  return { selected, searchedDocuments, candidateChunks: candidates.length };
+}
+
+// One entry per meaningful word in the question, each holding that word's
+// normalized forms (the word, its singular, synonyms — whatever memory
+// retrieval's tokenizer expands it to). A word counts as matched if ANY of
+// its forms appears in the chunk, so "actions"/"action" is one match, not
+// two — otherwise expansions inflate coverage for loosely related chunks.
+function queryWordTokens(message: string): Set<string>[] {
+  const seen = new Set<string>();
+  const words: Set<string>[] = [];
+
+  for (const raw of message.toLowerCase().split(/\s+/)) {
+    const forms = tokenize(raw);
+    if (forms.size === 0) continue;
+
+    const key = [...forms].sort().join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push(forms);
+  }
+
+  return words;
+}
+
+function scoreChunk(
+  chunk: StoredChunk,
+  queryWords: Set<string>[],
+  queryVector: number[] | null
+): { lexical: number; semantic: number; final: number } | null {
+  const cfg = DOCUMENT_RETRIEVAL_CONFIG;
+
+  let matches = 0;
+  if (queryWords.length > 0) {
+    const chunkTokens = tokenize(chunk.text);
+    for (const forms of queryWords) {
+      for (const form of forms) {
+        if (chunkTokens.has(form)) {
+          matches++;
+          break;
+        }
+      }
+    }
+  }
+
+  const lexical = queryWords.length > 0 ? matches / queryWords.length : 0;
+  const semantic = queryVector ? Math.max(0, cosineSimilarity(queryVector, chunk.embedding)) : 0;
+
+  const passesLexical = lexical >= cfg.MIN_LEXICAL_COVERAGE && matches >= cfg.MIN_LEXICAL_MATCHES;
+  const passesSemantic = semantic >= cfg.MIN_SEMANTIC_SCORE;
+
+  if (!passesLexical && !passesSemantic) return null;
+
+  const final = cfg.LEXICAL_WEIGHT * lexical + cfg.SEMANTIC_WEIGHT * semantic;
+  if (final < cfg.MIN_COMBINED_SCORE) return null;
+
+  return { lexical, semantic, final };
+}
+
+/**
+ * Formats retrieved excerpts for the prompt. Each excerpt is labeled with
+ * its source document so the model can cite it. Returns "" when nothing
+ * was retrieved, so the caller can omit the section entirely.
+ */
+export function formatRetrievedDocumentChunks(chunks: RetrievedDocumentChunk[]): string {
+  if (chunks.length === 0) return "";
+
+  return chunks
+    .map(
+      (c) =>
+        `[Document: "${c.documentName}" — excerpt ${c.chunkIndex + 1} of ${c.chunkCount}]\n${c.text.trim()}`
+    )
+    .join("\n\n");
+}

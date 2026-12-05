@@ -171,7 +171,7 @@ function DocumentRow({ record, isSelected, onSelect, onDelete }: DocumentRowProp
           <span className="document-type-badge">{record.fileType}</span>
           <span>{formatBytes(record.sizeBytes)}</span>
           <span>{formatDate(record.createdAt)}</span>
-          <DocumentStatusBadge status={record.status} />
+          <DocumentStatusBadge record={record} />
         </div>
       </button>
 
@@ -182,9 +182,29 @@ function DocumentRow({ record, isSelected, onSelect, onDelete }: DocumentRowProp
   );
 }
 
-function DocumentStatusBadge({ status }: { status: DocumentRecord["status"] }) {
-  const label = status === "ready" ? "Ready" : status === "processing" ? "Processing..." : "Error";
-  return <span className={`document-status document-status--${status}`}>{label}</span>;
+// Documents v1B — once text extraction succeeded ("ready"), what matters to
+// the user is whether LOIS/IGNIS can search the document yet, so the badge
+// shows the retrieval index state instead. Reuses the existing status
+// colors: searchable = ready, indexing = processing, not searchable = error.
+function DocumentStatusBadge({ record }: { record: DocumentRecord }) {
+  if (record.status !== "ready") {
+    const label = record.status === "processing" ? "Processing..." : "Error";
+    return <span className={`document-status document-status--${record.status}`}>{label}</span>;
+  }
+
+  if (record.indexStatus === "indexed") {
+    return <span className="document-status document-status--ready">Searchable</span>;
+  }
+
+  if (record.indexStatus === "failed") {
+    return (
+      <span className="document-status document-status--error" title={record.indexError}>
+        Not searchable
+      </span>
+    );
+  }
+
+  return <span className="document-status document-status--processing">Indexing...</span>;
 }
 
 function DocumentPreview({ documents }: { documents: DocumentsController }) {
@@ -206,7 +226,7 @@ function DocumentPreview({ documents }: { documents: DocumentsController }) {
         </p>
         <p>Uploaded: {formatDate(record.createdAt)}</p>
         <p>
-          Status: <DocumentStatusBadge status={record.status} />
+          Status: <DocumentStatusBadge record={record} />
         </p>
       </div>
 

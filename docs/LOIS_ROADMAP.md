@@ -1,7 +1,6 @@
 # L.O.I.S. & I.G.N.I.S. Roadmap
 
-_Last updated: 2026-12-05. Status reflects the `feature/ollama-scheduler-v1`
-branch (not yet merged to `main`)._
+_Last updated: 2026-12-05._
 
 Development follows small verified passes (v1A → verify → v1B → verify).
 See the project's vision doc for the full end-state architecture.
@@ -10,7 +9,7 @@ See the project's vision doc for the full end-state architecture.
 
 ## Health check (2026-12-05)
 
-- Backend tests: 305 / 305 passing
+- Backend tests: 335 / 335 passing (after Documents v1B)
 - `apps/api` production build (`tsc`): clean
 - `apps/web` production build (`tsc -b && vite build`): clean
 - Ollama models installed locally: `llama3.1` (chat), `nomic-embed-text` (embeddings)
@@ -54,6 +53,19 @@ See the project's vision doc for the full end-state architecture.
 - [x] Dev request-pipeline timing, Ollama keep_alive and parameter tuning
 - [x] Ollama Scheduler v1: priority lanes so chat never waits behind background work
 
+### Documents v1B: document retrieval (Dec 2026)
+- [x] Chunking (~1,200 chars, ~200 overlap, natural boundaries)
+- [x] Background chunk embedding (scheduler BACKGROUND lane, small batches, 60s timeout)
+- [x] Per-document chunk store (`data/documents/chunks/`), removed with the document
+- [x] Startup re-index of missing/stale chunks (model, chunker version, content)
+- [x] Project-scoped retrieval (project + global docs, never another project's)
+- [x] Hybrid scoring (query coverage + semantic), calibrated on real documents
+- [x] One query embedding per message, shared by memory and document retrieval
+- [x] Duplicate uploads searched once; relative score window
+- [x] "Relevant Documents" prompt section with document-name citation rule
+- [x] Documents view shows Searchable / Indexing / Not searchable
+- [x] Chat context window raised to 6,144 tokens
+
 ### Action Execution Layer v1 (Sept 2026)
 - [x] Typed actions: calendar.create/delete, goal.create/complete/delete, goals.replace, memory.create
 - [x] Deterministic action extraction (no extra LLM call), real date + recurrence parsing
@@ -65,23 +77,15 @@ See the project's vision doc for the full end-state architecture.
 ## Known issues / technical debt
 
 - [ ] Profile favoriteColor (canonical profile fields) not updating in Memory Snapshot
-- [ ] `memory.json` was committed in earlier history of a public repo (untracked as of 2026-12-05; history still contains it)
-- [ ] `feature/ollama-scheduler-v1` not merged to `main`
+- [ ] Old commits containing `memory.json` remain reachable through GitHub pull requests #1/#2 (history rewritten 2026-12-05; needs GitHub Support or a private repo)
+- [ ] Documents view doesn't auto-refresh while indexing (reopen the view to see "Searchable")
 - [ ] Deprecated non-streaming `/chat` route still present
 
 ---
 
 ## Next
 
-### 1. Documents v1B: document retrieval (RAG) — **next feature**
-- [ ] Chunk extracted text
-- [ ] Embed chunks as background-lane scheduler work
-- [ ] Project-scoped chunk retrieval (semantic + lexical)
-- [ ] Inject relevant chunks into the prompt's document-context section
-- [ ] Cite source document in answers
-- [ ] Re-index on document update/delete
-
-### 2. Then (pick one per pass)
+### Next (pick one per pass)
 - [ ] Conversation search / semantic retrieval across a project's chats
 - [ ] Goals → Tasks (priority, due date, project, status)
 - [ ] Calendar: today/tomorrow views, daily agenda summary

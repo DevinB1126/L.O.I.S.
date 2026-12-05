@@ -39,7 +39,10 @@ export const PERF_CONFIG = {
    *  taken during this pass (see the final report's prompt-size numbers)
    *  with headroom for the response itself, not left at whatever the
    *  model's Modelfile happens to default to. */
-  CONTEXT_WINDOW_TOKENS: 4096,
+  /** Documents v1B: raised from 4096 to leave room for up to ~650 tokens
+   *  of retrieved document excerpts on top of the existing prompt and the
+   *  response budget. */
+  CONTEXT_WINDOW_TOKENS: 6144,
 
   // ============================================================
   // Frontend stream rendering (Objective 17/18)

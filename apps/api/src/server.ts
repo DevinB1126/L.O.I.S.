@@ -36,6 +36,7 @@ import {
   removeAllDocumentsFromProject
 } from "./documents/documentService";
 import { MAX_DOCUMENT_SIZE_BYTES, MAX_DOCUMENT_SIZE_MB, isSupportedExtension } from "./documents/documentConfig";
+import { indexDocumentAsync, backfillDocumentIndex } from "./documents/documentIndexer";
 import {
   initProjectStorage,
   listProjects,
@@ -633,6 +634,12 @@ app.post("/documents", documentUpload.single("file"), async (req, res) => {
       projectId: rawProjectId || null
     });
 
+    // Documents v1B — chunk + embed in the background (BACKGROUND priority
+    // in the Ollama scheduler); the upload response never waits on it.
+    if (document.status === "ready") {
+      indexDocumentAsync(document.id);
+    }
+
     res.status(201).json({ success: true, document });
   } catch (error) {
     console.error("[documents] upload failed:", error);
@@ -1129,5 +1136,12 @@ app.listen(PORT, () => {
   // change (Objective 20) — isEmbeddingStale() doesn't distinguish the two.
   backfillMemoryEmbeddings().catch((error: unknown) => {
     console.error("[memory-embeddings] startup backfill failed:", error);
+  });
+
+  // Documents v1B — index any ready document whose chunks are missing or
+  // stale (pre-v1B uploads, embedding-model or chunker changes, or a
+  // previous indexing failure). Fire-and-forget, BACKGROUND priority.
+  backfillDocumentIndex().catch((error: unknown) => {
+    console.error("[documents] startup index backfill failed:", error);
   });
 });

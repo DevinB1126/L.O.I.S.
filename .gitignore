@@ -14,6 +14,8 @@ dist/
 apps/api/data/documents/files/*
 apps/api/data/documents/extracted/*
 apps/api/data/documents/index.json
+apps/api/data/documents/chunks/*
+!apps/api/data/documents/chunks/.gitkeep
 !apps/api/data/documents/files/.gitkeep
 !apps/api/data/documents/extracted/.gitkeep
 
