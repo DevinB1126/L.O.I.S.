@@ -27,3 +27,12 @@ apps/api/data/projects/index.json
 apps/api/data/conversations/index.json
 !apps/api/data/projects/.gitkeep
 !apps/api/data/conversations/.gitkeep
+
+# Memory — personal memory records (profile, facts, preferences, goals,
+# calendar, embeddings) are user data, not source. Same rationale as
+# Documents/Projects above: a missing memory.json is valid startup state
+# (the memory service creates/migrates it). Backup snapshots from schema
+# migrations are also user data.
+apps/api/src/memory/memory.json
+apps/api/src/memory/*.backup.json
+apps/api/src/memory/memory.corrupt.*.json
