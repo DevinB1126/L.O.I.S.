@@ -2,7 +2,9 @@
 // current message, within the current chat's scope, for prompt injection.
 //
 // Scope (hard eligibility boundary, applied before any scoring):
-//   - project chat → that project's documents + global documents
+//   - project chat → that project's documents only, plus global documents
+//                    when the user explicitly asks to look globally
+//                    (includeGlobal — see conversations/scopeIntent.ts)
 //   - global chat  → global documents only
 //   A document belonging to a different project is never a candidate.
 //
@@ -84,6 +86,9 @@ export interface RetrieveDocumentChunksOptions {
   projectId: string | null;
   /** Query embedding from memory retrieval; null → lexical-only. */
   queryVector: number[] | null;
+  /** In a project chat, whether global documents are also searched.
+   *  Defaults to false (project-only). Ignored in a global chat. */
+  includeGlobal?: boolean;
   maxChunks?: number;
   maxChars?: number;
   /** Test-only: supply candidate documents instead of reading the index. */
@@ -101,11 +106,12 @@ export interface DocumentRetrievalResult {
 /** Scope filter — exported for direct testing. */
 export function filterDocumentsByScope(
   documents: PublicDocumentRecord[],
-  projectId: string | null
+  projectId: string | null,
+  includeGlobal = false
 ): PublicDocumentRecord[] {
   return documents.filter((d) => {
     const docProject = d.projectId ?? null;
-    if (docProject === null) return true; // global documents are always in scope
+    if (docProject === null) return projectId === null || includeGlobal;
     return projectId !== null && docProject === projectId;
   });
 }
@@ -123,7 +129,11 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
 
   if (!message || message.trim().length === 0) return empty;
 
-  const documents = filterDocumentsByScope(options.__documentsForTesting ?? listDocuments(), projectId).filter(
+  const documents = filterDocumentsByScope(
+    options.__documentsForTesting ?? listDocuments(),
+    projectId,
+    options.includeGlobal ?? false
+  ).filter(
     (d) => d.status === "ready"
   );
 
@@ -178,14 +188,22 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
     return a.chunkIndex - b.chunkIndex;
   });
 
+  // Section continuity: a section often spans two chunks (e.g. a list whose
+  // first items are in one chunk and the rest in the next). If the chunk
+  // right before/after the best match also cleared the relevance floors,
+  // it's promoted to directly after the best match — so the rest of that
+  // section wins the slot over a merely similar neighbouring topic.
+  const ordered = promoteAdjacentToTop(candidates);
+
   const selected: RetrievedDocumentChunk[] = [];
   const perDocument = new Map<string, number>();
   let used = 0;
-  const cutoff = candidates.length > 0 ? candidates[0].score.final - DOCUMENT_RETRIEVAL_CONFIG.RELATIVE_WINDOW : 0;
+  const cutoff = ordered.length > 0 ? ordered[0].score.final - DOCUMENT_RETRIEVAL_CONFIG.RELATIVE_WINDOW : 0;
+  const top = ordered[0];
 
-  for (const candidate of candidates) {
+  for (const candidate of ordered) {
     if (selected.length >= maxChunks) break;
-    if (candidate.score.final < cutoff) break;
+    if (candidate.score.final < cutoff && !isAdjacent(candidate, top)) continue;
 
     const fromThisDocument = perDocument.get(candidate.documentId) ?? 0;
     if (fromThisDocument >= DOCUMENT_RETRIEVAL_CONFIG.MAX_PER_DOCUMENT) continue;
@@ -222,6 +240,21 @@ function queryWordTokens(message: string): Set<string>[] {
   }
 
   return words;
+}
+
+function isAdjacent(a: RetrievedDocumentChunk, b: RetrievedDocumentChunk | undefined): boolean {
+  return !!b && a.documentId === b.documentId && Math.abs(a.chunkIndex - b.chunkIndex) === 1;
+}
+
+function promoteAdjacentToTop(sorted: RetrievedDocumentChunk[]): RetrievedDocumentChunk[] {
+  if (sorted.length < 2) return sorted;
+
+  const top = sorted[0];
+  const adjacent = sorted.slice(1).filter((c) => isAdjacent(c, top));
+  if (adjacent.length === 0) return sorted;
+
+  const rest = sorted.slice(1).filter((c) => !isAdjacent(c, top));
+  return [top, ...adjacent, ...rest];
 }
 
 function scoreChunk(

@@ -24,8 +24,8 @@ async function indexed(name: string, text: string, projectId: string | null = nu
   return getDocumentById(doc.id)!;
 }
 
-function retrieve(message: string, projectId: string | null, semantic = true) {
-  return retrieveRelevantDocumentChunks({ message, projectId, queryVector: semantic ? fakeEmbed(message) : null });
+function retrieve(message: string, projectId: string | null, semantic = true, includeGlobal = false) {
+  return retrieveRelevantDocumentChunks({ message, projectId, queryVector: semantic ? fakeEmbed(message) : null, includeGlobal });
 }
 
 async function withSetup(run: () => Promise<void>) {
@@ -37,7 +37,7 @@ async function withSetup(run: () => Promise<void>) {
   }
 }
 
-test("scope filter: project chat sees its own + global docs, never another project's", () => {
+test("scope filter: project chat sees only its own docs by default, + global when asked, never another project's", () => {
   const docs = [
     { id: "g", projectId: null },
     { id: "a", projectId: PROJECT_A },
@@ -45,8 +45,10 @@ test("scope filter: project chat sees its own + global docs, never another proje
     { id: "u" }, // legacy record without projectId → global
   ] as never[];
 
-  assert.deepEqual(filterDocumentsByScope(docs, PROJECT_A).map((d: { id: string }) => d.id), ["g", "a", "u"]);
+  assert.deepEqual(filterDocumentsByScope(docs, PROJECT_A).map((d: { id: string }) => d.id), ["a"]);
+  assert.deepEqual(filterDocumentsByScope(docs, PROJECT_A, true).map((d: { id: string }) => d.id), ["g", "a", "u"]);
   assert.deepEqual(filterDocumentsByScope(docs, null).map((d: { id: string }) => d.id), ["g", "u"]);
+  assert.deepEqual(filterDocumentsByScope(docs, null, true).map((d: { id: string }) => d.id), ["g", "u"]);
 });
 
 test("retrieves the relevant excerpt and labels it with the document name", async () => {
@@ -69,15 +71,18 @@ test("another project's documents are never retrieved, even when they match best
     await indexed("b-secret.txt", "Valour starting LP is 8000 in project B.", PROJECT_B);
 
     assert.equal(retrieve("Valour starting LP", PROJECT_A).selected.length, 0);
+    assert.equal(retrieve("Valour starting LP", PROJECT_A, true, true).selected.length, 0);
     assert.equal(retrieve("Valour starting LP", null).selected.length, 0);
     assert.equal(retrieve("Valour starting LP", PROJECT_B).selected.length, 1);
   });
 });
 
-test("global documents are retrieved inside a project chat", async () => {
+test("global documents are NOT searched in a project chat unless global scope is requested", async () => {
   await withSetup(async () => {
     await indexed("global-notes.txt", "Valour starting LP is 8000.");
-    assert.equal(retrieve("Valour starting LP", PROJECT_A).selected.length, 1);
+    assert.equal(retrieve("Valour starting LP", PROJECT_A).selected.length, 0);
+    assert.equal(retrieve("Valour starting LP", PROJECT_A, true, true).selected.length, 1);
+    assert.equal(retrieve("Valour starting LP", null).selected.length, 1);
   });
 });
 
@@ -156,7 +161,7 @@ test("duplicate uploads of the same file only contribute one copy (the project c
     await indexed("global-copy.txt", text);
     await indexed("project-copy.txt", text, PROJECT_A);
 
-    const result = retrieve("Valour starting LP", PROJECT_A);
+    const result = retrieve("Valour starting LP", PROJECT_A, true, true);
     assert.equal(result.selected.length, 1);
     assert.equal(result.selected[0].documentName, "project-copy.txt");
     assert.equal(result.searchedDocuments, 1);
@@ -183,5 +188,27 @@ test("only excerpts close to the best match are injected", async () => {
       assert.ok(result.selected[0].score.final - chunk.score.final <= DOCUMENT_RETRIEVAL_CONFIG.RELATIVE_WINDOW);
     }
     assert.equal(result.selected[0].documentName, "strong.txt");
+  });
+});
+
+test("the chunk continuing the best match's section beats a similar neighbouring topic", async () => {
+  await withSetup(async () => {
+    // Each paragraph ~950 chars, so the chunker keeps one paragraph per chunk.
+    const pad = (s: string) => s + " " + "Filler words keep this paragraph long enough to fill a chunk. ".repeat(14).trim();
+    const text = [
+      // best match: the query words three times
+      pad("Permission architecture levels. Permission architecture levels. Permission architecture levels: zero read only."),
+      // continuation of the same section: the query words once (weakest)
+      pad("Permission architecture levels continued: level two draft, level three external execution."),
+      pad("Unrelated planning notes about weekly reviews."),
+      // a different topic: the query words twice (scores above the continuation)
+      pad("Model routing permission architecture levels. Model routing permission architecture levels."),
+    ].join("\n\n");
+
+    await indexed("vision.txt", text);
+    const result = retrieve("permission architecture levels", null);
+    assert.equal(result.selected[0].chunkIndex, 0);
+    assert.ok(result.selected.length >= 2);
+    assert.equal(result.selected[1].chunkIndex, 1);
   });
 });

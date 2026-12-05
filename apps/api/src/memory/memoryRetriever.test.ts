@@ -652,3 +652,17 @@ test("a project memory still cannot bypass the relevance floor purely from PROJE
 
   assert.equal(result.selected.length, 0);
 });
+
+test("filterMemoriesByScope: includeGlobal=false inside a project keeps ONLY that project's memories", () => {
+  const now = new Date().toISOString();
+  const base = { category: "general", importance: 3, pinned: false, source: "manual", createdAt: now, updatedAt: now } as const;
+  const globalMem = { ...base, id: "g", content: "global fact", scope: "global" } as never;
+  const projectMem = { ...base, id: "p", content: "project fact", scope: "project", projectId: "proj-a" } as never;
+  const otherMem = { ...base, id: "o", content: "other fact", scope: "project", projectId: "proj-b" } as never;
+
+  const ids = (list: { id: string }[]) => list.map((m) => m.id);
+  assert.deepEqual(ids(filterMemoriesByScope([globalMem, projectMem, otherMem], "proj-a", { includeGlobal: false })), ["p"]);
+  assert.deepEqual(ids(filterMemoriesByScope([globalMem, projectMem, otherMem], "proj-a", { includeGlobal: true })), ["g", "p"]);
+  // In a global chat, includeGlobal is irrelevant: global memories only.
+  assert.deepEqual(ids(filterMemoriesByScope([globalMem, projectMem, otherMem], null, { includeGlobal: false })), ["g"]);
+});

@@ -4,6 +4,7 @@ import { getConversationById, Conversation, ChatMessage } from "./conversationSe
 import { getProjectById } from "../projects/projectService";
 import type { ProjectPromptContext } from "../agents/agentPrompt";
 import { retrieveRelevantDocumentChunks, formatRetrievedDocumentChunks } from "../documents/documentRetriever";
+import { requestsGlobalScope } from "./scopeIntent";
 import type { RequestTimer } from "../perf/requestTimer";
 
 // Projects v1A — Objective 12/13's context assembly, adapted to this
@@ -87,7 +88,12 @@ export async function assembleAgentContext(
   // Objective 8/9: the candidate pool is narrowed to global + the current
   // project BEFORE any scoring happens — ordinary v2C/v2E relevance rules
   // (including the small PROJECT_BOOST) still fully apply within that pool.
-  const candidatePool = filterMemoriesByScope(data.memories, projectId);
+  // Project-only scope: inside a project, only that project's memories and
+  // documents are searched unless the message explicitly asks to look
+  // globally. (Profile, preferences, goals and calendar below are
+  // structured data, not retrieved memory, and are unaffected.)
+  const includeGlobal = projectId === null || requestsGlobalScope(message);
+  const candidatePool = filterMemoriesByScope(data.memories, projectId, { includeGlobal });
 
   const { selected, scored, queryVector } = await retrieveRelevantMemories({
     message,
@@ -108,7 +114,7 @@ export async function assembleAgentContext(
   // project's + global). Reuses the query embedding memory retrieval just
   // computed, so a message is still embedded exactly once. Purely local
   // after that (cached chunk files + vector math).
-  const documentResult = retrieveRelevantDocumentChunks({ message, projectId, queryVector });
+  const documentResult = retrieveRelevantDocumentChunks({ message, projectId, queryVector, includeGlobal });
   timer?.mark("documentRetrieval");
   const documentText = formatRetrievedDocumentChunks(documentResult.selected);
   const documentSection = documentText
@@ -143,7 +149,7 @@ Goals:
 ${data.goals.length > 0 ? data.goals.map((g) => `- ${g.completed ? "[Complete]" : "[Active]"} ${g.title}`).join("\n") : "- None"}
 
 Relevant Global Memories:
-${formatRetrievedMemories(globalSelected)}
+${includeGlobal ? formatRetrievedMemories(globalSelected) : "- Not searched: this chat is limited to the current project. Devin can ask you to look globally."}
 ${projectMemorySection}
 Calendar:
 ${data.calendar.length > 0 ? data.calendar.slice(-5).map((e) => `- ${e.title} (${e.dateText}, ${e.timeText})`).join("\n") : "- None"}
@@ -158,7 +164,8 @@ ${documentSection}`;
     Boolean(project?.instructions)
   );
   console.log(
-    `[document-context] searchedDocuments=${documentResult.searchedDocuments} ` +
+    `[document-context] scope=${includeGlobal ? (projectId ? "project+global" : "global") : "project-only"} ` +
+      `searchedDocuments=${documentResult.searchedDocuments} ` +
       `candidateChunks=${documentResult.candidateChunks} selected=${documentResult.selected.length}` +
       (documentResult.selected.length > 0
         ? ` top=${documentResult.selected.map((c) => c.score.final.toFixed(2)).join(",")}`

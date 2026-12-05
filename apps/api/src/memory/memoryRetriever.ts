@@ -204,8 +204,22 @@ export interface MemoryRetrievalResult {
 // function never decides what gets INJECTED into a prompt, only what's
 // allowed to be a candidate at all (Objective 9: "Project scope narrows
 // the candidate pool. It does not bypass relevance.").
-export function filterMemoriesByScope(memories: MemoryRecord[], currentProjectId: string | null): MemoryRecord[] {
-  return memories.filter((memory) => memory.scope !== "project" || memory.projectId === currentProjectId);
+//
+// Project-only scope: `includeGlobal: false` (used inside a project chat
+// unless the user explicitly asks to look globally — see
+// conversations/scopeIntent.ts) drops global memories too, leaving only the
+// current project's. Ignored in a global chat, where global memories are
+// the only ones in scope.
+export function filterMemoriesByScope(
+  memories: MemoryRecord[],
+  currentProjectId: string | null,
+  options: { includeGlobal?: boolean } = {}
+): MemoryRecord[] {
+  const includeGlobal = currentProjectId === null || options.includeGlobal !== false;
+
+  return memories.filter((memory) =>
+    memory.scope === "project" ? memory.projectId === currentProjectId : includeGlobal
+  );
 }
 
 // ============================================================

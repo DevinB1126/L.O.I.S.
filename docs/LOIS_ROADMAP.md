@@ -9,7 +9,7 @@ See the project's vision doc for the full end-state architecture.
 
 ## Health check (2026-12-05)
 
-- Backend tests: 335 / 335 passing (after Documents v1B)
+- Backend tests: 339 / 339 passing (after Documents v1B + project-only scope)
 - `apps/api` production build (`tsc`): clean
 - `apps/web` production build (`tsc -b && vite build`): clean
 - Ollama models installed locally: `llama3.1` (chat), `nomic-embed-text` (embeddings)
@@ -58,7 +58,10 @@ See the project's vision doc for the full end-state architecture.
 - [x] Background chunk embedding (scheduler BACKGROUND lane, small batches, 60s timeout)
 - [x] Per-document chunk store (`data/documents/chunks/`), removed with the document
 - [x] Startup re-index of missing/stale chunks (model, chunker version, content)
-- [x] Project-scoped retrieval (project + global docs, never another project's)
+- [x] Project-only scope: in a project chat, memories and documents come only from
+      that project unless the message explicitly asks to look globally; another
+      project's data is never searched
+- [x] Section continuity: the chunk continuing the best match's section is preferred
 - [x] Hybrid scoring (query coverage + semantic), calibrated on real documents
 - [x] One query embedding per message, shared by memory and document retrieval
 - [x] Duplicate uploads searched once; relative score window
