@@ -5,6 +5,7 @@ import { getProjectById } from "../projects/projectService";
 import type { ProjectPromptContext } from "../agents/agentPrompt";
 import { retrieveRelevantDocumentChunks, formatRetrievedDocumentChunks } from "../documents/documentRetriever";
 import { requestsGlobalScope } from "./scopeIntent";
+import { dropRepeatedExchanges } from "./historyFilter";
 import type { RequestTimer } from "../perf/requestTimer";
 
 // Projects v1A — Objective 12/13's context assembly, adapted to this
@@ -125,7 +126,7 @@ ${documentText}
     : "";
 
   const historyText = conversation
-    ? formatConversationHistory(conversation.messages)
+    ? formatConversationHistory(dropRepeatedExchanges(conversation.messages, message))
     : formatLegacyRecentConversations(data.conversations);
 
   const projectMemorySection = project
