@@ -293,16 +293,31 @@ function scoreChunk(
 
 /**
  * Formats retrieved excerpts for the prompt. Each excerpt is labeled with
- * its source document so the model can cite it. Returns "" when nothing
- * was retrieved, so the caller can omit the section entirely.
+ * its source document name only, so the model can cite it. Excerpt/chunk
+ * numbers are deliberately left out: they mean nothing to the user, and in
+ * live use the model mis-cited them. Consecutive excerpts from the same
+ * section (adjacent chunks) are joined under one label in document order,
+ * so a section split across two chunks reads as one passage. Returns ""
+ * when nothing was retrieved, so the caller can omit the section entirely.
  */
 export function formatRetrievedDocumentChunks(chunks: RetrievedDocumentChunk[]): string {
   if (chunks.length === 0) return "";
 
-  return chunks
-    .map(
-      (c) =>
-        `[Document: "${c.documentName}" — excerpt ${c.chunkIndex + 1} of ${c.chunkCount}]\n${c.text.trim()}`
-    )
+  const groups: RetrievedDocumentChunk[][] = [];
+
+  for (const chunk of chunks) {
+    const group = groups.find((g) =>
+      g.some((c) => c.documentId === chunk.documentId && Math.abs(c.chunkIndex - chunk.chunkIndex) === 1)
+    );
+    if (group) group.push(chunk);
+    else groups.push([chunk]);
+  }
+
+  return groups
+    .map((group) => {
+      const ordered = [...group].sort((a, b) => a.chunkIndex - b.chunkIndex);
+      const text = ordered.map((c) => c.text.trim()).join("\n");
+      return `[Document: "${ordered[0].documentName}"]\n${text}`;
+    })
     .join("\n\n");
 }

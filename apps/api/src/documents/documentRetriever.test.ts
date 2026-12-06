@@ -61,7 +61,8 @@ test("retrieves the relevant excerpt and labels it with the document name", asyn
     assert.equal(result.selected[0].documentName, "valour-rules.txt");
 
     const formatted = formatRetrievedDocumentChunks(result.selected);
-    assert.match(formatted, /\[Document: "valour-rules\.txt" — excerpt 1 of 1\]/);
+    assert.match(formatted, /\[Document: "valour-rules\.txt"\]/);
+    assert.doesNotMatch(formatted, /excerpt/i);
     assert.match(formatted, /starting LP is 8000/);
   });
 });
@@ -211,4 +212,18 @@ test("the chunk continuing the best match's section beats a similar neighbouring
     assert.ok(result.selected.length >= 2);
     assert.equal(result.selected[1].chunkIndex, 1);
   });
+});
+
+test("adjacent excerpts from one section are joined under a single label, in document order", () => {
+  const chunk = (documentId: string, chunkIndex: number, text: string) => ({
+    documentId, documentName: `${documentId}.md`, chunkIndex, chunkCount: 10, text,
+    score: { lexical: 1, semantic: 1, final: 1 },
+  });
+  const formatted = formatRetrievedDocumentChunks([
+    chunk("vision", 33, "Levels 2-4"),
+    chunk("vision", 32, "Levels 0-1"),
+    chunk("other", 5, "Unrelated"),
+  ]);
+
+  assert.equal(formatted, '[Document: "vision.md"]\nLevels 0-1\nLevels 2-4\n\n[Document: "other.md"]\nUnrelated');
 });
