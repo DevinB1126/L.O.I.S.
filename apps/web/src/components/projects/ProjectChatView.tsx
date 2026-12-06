@@ -48,10 +48,11 @@ export function ProjectChatView({
 }: ProjectChatViewProps) {
   const [chatTitle, setChatTitle] = useState<string>("");
 
-  // Speed pass — warm this project's prompt prefix while Devin types.
+  // Speed pass — warm this chat's prompt prefix (including its history)
+  // while Devin types.
   useEffect(() => {
-    api.warmPrompt(agent, project.id);
-  }, [agent, project.id]);
+    api.warmPrompt(agent, project.id, conversationId);
+  }, [agent, project.id, conversationId]);
 
   const chat = useChat({
     agent,

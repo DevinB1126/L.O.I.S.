@@ -231,22 +231,50 @@ ${projectSection}=== MEMORY & CONTEXT ===
 `;
 }
 
+/**
+ * Speed pass 2 — everything up to and including the conversation history.
+ * Ordered from most to least stable (persona/rules → project → profile/
+ * goals/calendar → history) so Ollama's prompt cache can reuse it across
+ * turns: each new turn only APPENDS to the history, so the previous turn's
+ * whole prompt-through-history stays a valid cached prefix. Anything that
+ * changes per message (retrieved memories/excerpts) goes after this.
+ * The warm-up endpoint sends exactly this string.
+ */
+export function buildCacheablePrompt(
+  agent: AgentName,
+  memoryContext: string,
+  historyText: string,
+  project?: ProjectPromptContext | null
+): string {
+  return `${buildStablePromptPrefix(agent, project)}${memoryContext}
+
+=== RECENT CONVERSATION ===
+${historyText}
+
+`;
+}
+
 export function buildAgentPrompt(
   agent: AgentName,
   message: string,
   memoryContext: string,
   historyText: string,
-  project?: ProjectPromptContext | null
+  project?: ProjectPromptContext | null,
+  /** Per-message retrieved context (relevant memories, project-instruction
+   *  and document excerpts). Placed after the history — see
+   *  buildCacheablePrompt. */
+  retrievedContext = ""
 ): string {
   const persona = getAgentPersona(agent);
   const projectSection = buildProjectSection(project);
+  const retrievedSection = retrievedContext.trim()
+    ? `=== RETRIEVED FOR THIS REQUEST ===
+${retrievedContext.trim()}
 
-  const prompt = `${buildStablePromptPrefix(agent, project)}${memoryContext}
+`
+    : "";
 
-=== RECENT CONVERSATION ===
-${historyText}
-
-=== CURRENT USER REQUEST ===
+  const prompt = `${buildCacheablePrompt(agent, memoryContext, historyText, project)}${retrievedSection}=== CURRENT USER REQUEST ===
 This is Devin's actual request right now and takes priority over
 everything above. Apply the rules above to it.
 

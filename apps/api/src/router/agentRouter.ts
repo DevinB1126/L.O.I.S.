@@ -52,8 +52,8 @@ export async function streamAgentResponse(
   conversationId?: string,
   timer?: RequestTimer
 ): Promise<string> {
-  const { memoryContext, historyText, project } = await assembleAgentContext(message, conversationId, timer);
-  const prompt = buildAgentPrompt(agent, message, memoryContext, historyText, project);
+  const { memoryContext, retrievedContext, historyText, project } = await assembleAgentContext(message, conversationId, timer);
+  const prompt = buildAgentPrompt(agent, message, memoryContext, historyText, project, retrievedContext);
   timer?.mark("promptAssembly");
 
   let firstChunkSeen = false;

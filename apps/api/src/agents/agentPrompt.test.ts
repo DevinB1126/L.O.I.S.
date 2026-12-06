@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildAgentPrompt } from "./agentPrompt";
+import { buildAgentPrompt, buildCacheablePrompt } from "./agentPrompt";
 
 const MEMORY_CONTEXT = "User Profile:\n- Name: Devin\n\nRelevant Global Memories:\n- I use Ollama locally";
 const HISTORY_TEXT = "User: hello\nLOIS: hi there";
@@ -127,4 +127,26 @@ test("memory context and conversation history text both appear verbatim in their
   const memoryIndex = prompt.indexOf(MEMORY_CONTEXT);
   const historyIndex = prompt.indexOf(HISTORY_TEXT);
   assert.ok(memoryIndex < historyIndex, "memory context text must appear before conversation history text");
+});
+
+// Speed pass 2 — cache-friendly ordering.
+test("retrieved context goes after the conversation history and before the current request", () => {
+  const prompt = buildAgentPrompt("lois", MESSAGE, MEMORY_CONTEXT, HISTORY_TEXT, null, "Relevant Global Memories:\n- likes React");
+
+  const conversation = sectionIndex(prompt, "=== RECENT CONVERSATION ===");
+  const retrieved = sectionIndex(prompt, "=== RETRIEVED FOR THIS REQUEST ===");
+  const current = sectionIndex(prompt, "=== CURRENT USER REQUEST ===");
+  assert.ok(conversation < retrieved && retrieved < current);
+  assert.ok(prompt.indexOf("likes React") > conversation);
+});
+
+test("no retrieved section at all when nothing was retrieved", () => {
+  const prompt = buildAgentPrompt("lois", MESSAGE, MEMORY_CONTEXT, HISTORY_TEXT, null, "   ");
+  assert.ok(!prompt.includes("=== RETRIEVED FOR THIS REQUEST ==="));
+});
+
+test("the prompt starts with the cacheable part, whatever was retrieved", () => {
+  const cacheable = buildCacheablePrompt("ignis", MEMORY_CONTEXT, HISTORY_TEXT, null);
+  assert.ok(buildAgentPrompt("ignis", "a", MEMORY_CONTEXT, HISTORY_TEXT, null, "x").startsWith(cacheable));
+  assert.ok(buildAgentPrompt("ignis", "b", MEMORY_CONTEXT, HISTORY_TEXT, null, "different").startsWith(cacheable));
 });

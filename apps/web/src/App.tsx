@@ -66,8 +66,8 @@ function App() {
   // Speed pass — warm the global chat's prompt prefix while on the Chat
   // view (project chats warm their own; see ProjectChatView).
   useEffect(() => {
-    if (activeView === "chat") warmPrompt(agent, null);
-  }, [agent, activeView]);
+    if (activeView === "chat") warmPrompt(agent, null, globalConversationId);
+  }, [agent, activeView, globalConversationId]);
   const chat = useChat({
     agent,
     conversationId: globalConversationId,

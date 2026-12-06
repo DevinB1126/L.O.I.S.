@@ -733,7 +733,11 @@ app.delete("/documents/:id", (req, res) => {
 // cache before the first message. Responds immediately; the warm-up itself
 // runs in the background at the lowest priority.
 app.post("/warm", (req, res) => {
-  const { agent, projectId } = (req.body ?? {}) as { agent?: unknown; projectId?: unknown };
+  const { agent, projectId, conversationId } = (req.body ?? {}) as {
+    agent?: unknown;
+    projectId?: unknown;
+    conversationId?: unknown;
+  };
 
   if (agent !== "lois" && agent !== "ignis") {
     return res.status(400).json({ error: "agent must be 'lois' or 'ignis'" });
@@ -745,14 +749,19 @@ app.post("/warm", (req, res) => {
     return res.status(404).json({ error: "Project not found" });
   }
 
+  const target = {
+    projectId: targetProjectId,
+    conversationId: typeof conversationId === "string" && conversationId.length > 0 ? conversationId : null,
+  };
+
   // ?wait=1 (diagnostics): respond with the outcome once the warm-up ends.
   if (req.query.wait === "1") {
     const started = Date.now();
-    void warmPromptPrefix(agent, targetProjectId).then((result) => res.json({ result, ms: Date.now() - started }));
+    void warmPromptPrefix(agent, target).then((result) => res.json({ result, ms: Date.now() - started }));
     return;
   }
 
-  void warmPromptPrefix(agent, targetProjectId);
+  void warmPromptPrefix(agent, target);
   res.status(202).json({ accepted: true });
 });
 

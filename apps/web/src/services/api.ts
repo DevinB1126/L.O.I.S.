@@ -127,11 +127,11 @@ export interface StreamedActionSummary {
 // into Ollama's prompt cache, so the first message doesn't pay for reading
 // it (minutes on CPU for long project instructions). Fire-and-forget: the
 // backend responds immediately and failures are irrelevant to the UI.
-export function warmPrompt(agent: Agent, projectId: string | null): void {
+export function warmPrompt(agent: Agent, projectId: string | null, conversationId?: string | null): void {
   fetch(`${API_BASE}/warm`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ agent, projectId }),
+    body: JSON.stringify({ agent, projectId, conversationId: conversationId ?? null }),
   }).catch(() => undefined);
 }
 

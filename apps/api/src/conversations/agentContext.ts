@@ -2,7 +2,8 @@ import { readMemory, MemoryRecord } from "../memory/memoryService";
 import { retrieveRelevantMemories, formatRetrievedMemories, filterMemoriesByScope, RETRIEVAL_CONFIG } from "../memory/memoryRetriever";
 import { getConversationById, Conversation, ChatMessage } from "./conversationService";
 import { getProjectById } from "../projects/projectService";
-import type { ProjectPromptContext } from "../agents/agentPrompt";
+import type { ProjectPromptContext, AgentName } from "../agents/agentPrompt";
+import { buildCacheablePrompt } from "../agents/agentPrompt";
 import { retrieveRelevantDocumentChunks, formatRetrievedDocumentChunks } from "../documents/documentRetriever";
 import { requestsGlobalScope } from "./scopeIntent";
 import { dropRepeatedExchanges } from "./historyFilter";
@@ -40,6 +41,10 @@ export interface AssembledContext {
    *  SYSTEM / PROJECT / MEMORY / CONVERSATION / CURRENT USER REQUEST are
    *  meant to be separable, not merged). */
   memoryContext: string;
+  /** Speed pass 2 — per-message retrieved context (relevant memories,
+   *  project-instruction excerpts, document excerpts). Goes AFTER the
+   *  history in the prompt so the history stays cacheable. */
+  retrievedContext: string;
   /** The current conversation's own recent history, formatted — separate
    *  from memoryContext so it gets its own labeled section in the final
    *  prompt (Objective 13/A2). */
@@ -144,28 +149,12 @@ ${documentText}
     ? `\nRelevant "${project.name}" Project Memories:\n${formatRetrievedMemories(projectSelected)}\n`
     : "";
 
-  const memoryContext = `
-User Profile:
-- Name: ${data.profile.name}
-- Favorite Color: ${data.profile.favoriteColor || "Unknown"}
-- Location: ${data.profile.location || "Unknown"}
-- Occupation: ${data.profile.occupation || "Unknown"}
+  const memoryContext = buildStableMemoryContext(data);
 
-Preferences:
-${formatList(data.preferences)}
-
-Projects:
-${formatList(data.projects)}
-
-Goals:
-${data.goals.length > 0 ? data.goals.map((g) => `- ${g.completed ? "[Complete]" : "[Active]"} ${g.title}`).join("\n") : "- None"}
-
+  const retrievedContext = `
 Relevant Global Memories:
 ${includeGlobal ? formatRetrievedMemories(globalSelected) : "- Not searched: this chat is limited to the current project. Devin can ask you to look globally."}
-${projectMemorySection}
-Calendar:
-${data.calendar.length > 0 ? data.calendar.slice(-5).map((e) => `- ${e.title} (${e.dateText}, ${e.timeText})`).join("\n") : "- None"}
-${instructionSection}${documentSection}`;
+${projectMemorySection}${instructionSection}${documentSection}`;
 
   logContextDebug(
     projectId,
@@ -187,11 +176,65 @@ ${instructionSection}${documentSection}`;
 
   return {
     memoryContext,
+    retrievedContext,
     historyText,
     project: project ? projectPromptContextFor(project) : null,
     projectId,
     conversation,
   };
+}
+
+type MemoryData = ReturnType<typeof readMemory>;
+
+/** Speed pass 2 — the slowly-changing part of the context (profile,
+ *  preferences, projects, goals, calendar). Part of the cacheable prompt
+ *  prefix; retrieved memories are NOT included here. */
+function buildStableMemoryContext(data: MemoryData): string {
+  return `
+User Profile:
+- Name: ${data.profile.name}
+- Favorite Color: ${data.profile.favoriteColor || "Unknown"}
+- Location: ${data.profile.location || "Unknown"}
+- Occupation: ${data.profile.occupation || "Unknown"}
+
+Preferences:
+${formatList(data.preferences)}
+
+Projects:
+${formatList(data.projects)}
+
+Goals:
+${data.goals.length > 0 ? data.goals.map((g) => `- ${g.completed ? "[Complete]" : "[Active]"} ${g.title}`).join("\n") : "- None"}
+
+Calendar:
+${data.calendar.length > 0 ? data.calendar.slice(-5).map((e) => `- ${e.title} (${e.dateText}, ${e.timeText})`).join("\n") : "- None"}
+`;
+}
+
+/**
+ * Speed pass 2 — the exact cacheable prompt (everything through the
+ * conversation history) a message in this chat would start with, for the
+ * warm-up endpoint. Built from the same functions as the real prompt, so
+ * the two can't drift. Returns null when the conversation/project doesn't
+ * exist. No embedding or retrieval happens here.
+ */
+export function assembleWarmupPrompt(
+  agent: AgentName,
+  options: { conversationId?: string | null; projectId?: string | null }
+): string | null {
+  const conversation = options.conversationId ? getConversationById(options.conversationId) ?? null : null;
+  if (options.conversationId && !conversation) return null;
+
+  const projectId = conversation ? conversation.projectId ?? null : options.projectId ?? null;
+  const project = projectId ? getProjectById(projectId) : undefined;
+  if (projectId && !project) return null;
+
+  const data = readMemory();
+  const historyText = conversation
+    ? formatConversationHistory(conversation.messages)
+    : formatLegacyRecentConversations(data.conversations);
+
+  return buildCacheablePrompt(agent, buildStableMemoryContext(data), historyText, project ? projectPromptContextFor(project) : null);
 }
 
 /** The project block for the prompt: identity plus the instructions head.

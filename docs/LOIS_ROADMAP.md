@@ -9,7 +9,7 @@ See the project's vision doc for the full end-state architecture.
 
 ## Health check (2026-12-05)
 
-- Backend tests: 349 / 349 passing (after the speed pass)
+- Backend tests: 352 / 352 passing (after speed pass 2)
 - `apps/api` production build (`tsc`): clean
 - `apps/web` production build (`tsc -b && vite build`): clean
 - Ollama models installed locally: `llama3.1` (chat), `nomic-embed-text` (embeddings)
@@ -81,6 +81,9 @@ for free (3,000 tokens: 116s cold vs 1.7s cached).
       called when a chat is opened or the agent switched
 - [x] Model keep-alive 30m → 4h (prompt cache survives longer)
 - [x] Per-agent answer caps (LOIS 450, IGNIS 700 tokens) + concise-by-default rule
+- [x] Cache-friendly prompt order: persona → project → profile/goals/calendar →
+      history → per-message retrieved context → request, so each turn only
+      appends to an already-cached prefix; warm-up includes the open chat's history
 
 ### Action Execution Layer v1 (Sept 2026)
 - [x] Typed actions: calendar.create/delete, goal.create/complete/delete, goals.replace, memory.create

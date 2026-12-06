@@ -9,9 +9,8 @@
 // already has is wasted work.
 
 import crypto from "crypto";
-import { AgentName, buildStablePromptPrefix } from "../agents/agentPrompt";
-import { projectPromptContextFor } from "../conversations/agentContext";
-import { getProjectById } from "../projects/projectService";
+import type { AgentName } from "../agents/agentPrompt";
+import { assembleWarmupPrompt } from "../conversations/agentContext";
 import { warmOllamaPrefix } from "../providers/ollamaProvider";
 import { scheduleOllamaTask, OllamaPriority } from "./ollamaScheduler";
 
@@ -23,22 +22,25 @@ const inFlight = new Set<string>();
 
 export type WarmupResult = "warmed" | "skipped-recent" | "skipped-in-flight" | "not-found" | "failed";
 
-export function buildWarmupPrefix(agent: AgentName, projectId: string | null): string | null {
-  if (projectId === null) return buildStablePromptPrefix(agent, null);
-
-  const project = getProjectById(projectId);
-  if (!project) return null;
-
-  return buildStablePromptPrefix(agent, projectPromptContextFor(project));
+export interface WarmupTarget {
+  /** The open chat — its history is included in the warmed prefix. */
+  conversationId?: string | null;
+  /** Used when no conversation is given (e.g. a project with no chat open). */
+  projectId?: string | null;
 }
 
-export async function warmPromptPrefix(agent: AgentName, projectId: string | null, now = Date.now()): Promise<WarmupResult> {
-  const prefix = buildWarmupPrefix(agent, projectId);
+export async function warmPromptPrefix(agent: AgentName, target: WarmupTarget, now = Date.now()): Promise<WarmupResult> {
+  // Speed pass 2: everything through the chat's history (persona, rules,
+  // project, profile/goals/calendar, history) — see buildCacheablePrompt.
+  const prefix = assembleWarmupPrompt(agent, target);
   if (prefix === null) return "not-found";
+  const projectId = target.projectId ?? null;
 
   const key = crypto.createHash("sha256").update(prefix).digest("hex");
 
-  const where = `agent=${agent} project=${projectId ? projectId.slice(0, 8) : "global"}`;
+  const where =
+    `agent=${agent} project=${projectId ? projectId.slice(0, 8) : "global"}` +
+    (target.conversationId ? ` chat=${target.conversationId.slice(0, 8)}` : "");
 
   if (inFlight.has(key)) {
     console.log(`[warmup] ${where} already warming`);

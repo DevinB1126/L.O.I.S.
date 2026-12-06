@@ -9,8 +9,8 @@ import { scheduleOllamaTask, OllamaPriority } from "../perf/ollamaScheduler";
 // project-aware prompt /chat/stream does (see agentRouter.streamAgentResponse's
 // own comment on why the two paths must never diverge).
 export async function loisAgent(message: string, conversationId?: string, timer?: RequestTimer): Promise<string> {
-  const { memoryContext, historyText, project } = await assembleAgentContext(message, conversationId, timer);
-  const prompt = buildAgentPrompt("lois", message, memoryContext, historyText, project);
+  const { memoryContext, retrievedContext, historyText, project } = await assembleAgentContext(message, conversationId, timer);
+  const prompt = buildAgentPrompt("lois", message, memoryContext, historyText, project, retrievedContext);
   timer?.mark("promptAssembly");
 
   // Ollama Scheduler v1 (Objective 10) — same HIGH-priority path as the
