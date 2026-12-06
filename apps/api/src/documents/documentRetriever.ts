@@ -77,6 +77,11 @@ export interface RetrievedDocumentChunk {
   /** Total chunks in the document, for "excerpt 3 of 12" labels. */
   chunkCount: number;
   text: string;
+  /** Character offsets of this chunk in the extracted text — used to drop
+   *  the overlap when adjacent chunks are joined. Optional for callers that
+   *  build chunks by hand. */
+  start?: number;
+  end?: number;
   score: { lexical: number; semantic: number; final: number };
 }
 
@@ -176,6 +181,8 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
         chunkIndex: chunk.index,
         chunkCount: file.chunks.length,
         text: chunk.text,
+        start: chunk.start,
+        end: chunk.end,
         score: { lexical: scored.lexical, semantic: scored.semantic, final },
       });
     }
@@ -316,7 +323,24 @@ export function formatRetrievedDocumentChunks(chunks: RetrievedDocumentChunk[]):
   return groups
     .map((group) => {
       const ordered = [...group].sort((a, b) => a.chunkIndex - b.chunkIndex);
-      const text = ordered.map((c) => c.text.trim()).join("\n");
+      let text = ordered[0].text.trim();
+
+      // Consecutive chunks overlap (see documentChunker); skip the part of
+      // each later chunk that the previous one already covered.
+      for (let i = 1; i < ordered.length; i++) {
+        const prev = ordered[i - 1];
+        const next = ordered[i];
+        const overlap =
+          prev.end !== undefined && next.start !== undefined ? Math.max(0, prev.end - next.start) : 0;
+        if (overlap > 0) {
+          // next.text is exactly the source from next.start, so slicing off
+          // the overlap continues the source verbatim — including the
+          // original whitespace/line breaks at the join point.
+          text += next.text.slice(Math.min(overlap, next.text.length)).trimEnd();
+        } else {
+          text += "\n" + next.text.trim();
+        }
+      }
       return `[Document: "${ordered[0].documentName}"]\n${text}`;
     })
     .join("\n\n");

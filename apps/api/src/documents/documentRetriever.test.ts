@@ -227,3 +227,17 @@ test("adjacent excerpts from one section are joined under a single label, in doc
 
   assert.equal(formatted, '[Document: "vision.md"]\nLevels 0-1\nLevels 2-4\n\n[Document: "other.md"]\nUnrelated');
 });
+
+test("joining adjacent excerpts drops the overlapping text instead of repeating it", () => {
+  const source = "Level 0 read only. Level 1 local actions. Level 2 drafts. Level 3 external execution.";
+  const a = { start: 0, end: 57 };   // "...Level 2 drafts."
+  const b = { start: 41, end: source.length }; // overlaps from "Level 2 drafts."
+  const chunk = (i: number, r: { start: number; end: number }) => ({
+    documentId: "v", documentName: "v.md", chunkIndex: i, chunkCount: 2,
+    text: source.slice(r.start, r.end), start: r.start, end: r.end,
+    score: { lexical: 1, semantic: 1, final: 1 },
+  });
+
+  const formatted = formatRetrievedDocumentChunks([chunk(0, a), chunk(1, b)]);
+  assert.equal(formatted, `[Document: "v.md"]\n${source}`);
+});
