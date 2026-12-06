@@ -38,9 +38,19 @@ export async function warmPromptPrefix(agent: AgentName, projectId: string | nul
 
   const key = crypto.createHash("sha256").update(prefix).digest("hex");
 
-  if (inFlight.has(key)) return "skipped-in-flight";
+  const where = `agent=${agent} project=${projectId ? projectId.slice(0, 8) : "global"}`;
+
+  if (inFlight.has(key)) {
+    console.log(`[warmup] ${where} already warming`);
+    return "skipped-in-flight";
+  }
   const last = lastWarmed.get(key);
-  if (last !== undefined && now - last < REWARM_AFTER_MS) return "skipped-recent";
+  if (last !== undefined && now - last < REWARM_AFTER_MS) {
+    console.log(`[warmup] ${where} already warm (warmed ${Math.round((now - last) / 1000)}s ago)`);
+    return "skipped-recent";
+  }
+
+  console.log(`[warmup] ${where} started`);
 
   inFlight.add(key);
   const started = Date.now();
@@ -48,10 +58,7 @@ export async function warmPromptPrefix(agent: AgentName, projectId: string | nul
   try {
     await scheduleOllamaTask("prompt-warmup", OllamaPriority.BACKGROUND, (signal) => warmOllamaPrefix(prefix, signal));
     lastWarmed.set(key, Date.now());
-    console.log(
-      `[warmup] agent=${agent} project=${projectId ? projectId.slice(0, 8) : "global"} ` +
-        `prefixChars=${prefix.length} took=${Date.now() - started}ms`
-    );
+    console.log(`[warmup] ${where} ready (prefixChars=${prefix.length}, took=${Date.now() - started}ms)`);
     return "warmed";
   } catch (error) {
     // Preempted by a real chat request, or Ollama unavailable — either way
