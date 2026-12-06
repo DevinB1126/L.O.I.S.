@@ -15,17 +15,24 @@ const OLLAMA_MODEL = "llama3.1";
 //   previously unconstrained. These centralize sane bounds (see
 //   perfConfig.ts for the reasoning behind each value) rather than leaving
 //   every request to whatever the model happened to default to.
-const GENERATE_OPTIONS = {
-  keep_alive: PERF_CONFIG.MODEL_KEEP_ALIVE,
-  options: {
-    num_ctx: PERF_CONFIG.CONTEXT_WINDOW_TOKENS,
-    num_predict: PERF_CONFIG.MAX_RESPONSE_TOKENS,
-  },
-};
+// num_ctx must be identical on every call: a different value makes Ollama
+// reload the model (and drop its prompt cache).
+function generateOptions(maxTokens: number = PERF_CONFIG.MAX_RESPONSE_TOKENS) {
+  return {
+    keep_alive: PERF_CONFIG.MODEL_KEEP_ALIVE,
+    options: {
+      num_ctx: PERF_CONFIG.CONTEXT_WINDOW_TOKENS,
+      num_predict: maxTokens,
+    },
+  };
+}
 
 export interface StreamOptions {
   /** Propagated to the underlying fetch so callers can cancel generation. */
   signal?: AbortSignal;
+  /** Answer-length cap for this call (num_predict). Defaults to
+   *  PERF_CONFIG.MAX_RESPONSE_TOKENS. */
+  maxTokens?: number;
 }
 
 /** Thrown for connection/HTTP-level failures talking to Ollama. */
@@ -55,19 +62,33 @@ type OllamaGenerateResponse = {
 // straight to axios's own native AbortSignal support, so a caller going
 // through the scheduler (or the client-disconnect path) can actually
 // interrupt this request at the network level, not just stop waiting on it.
-export async function askOllama(prompt: string, signal?: AbortSignal): Promise<string> {
+export async function askOllama(prompt: string, signal?: AbortSignal, maxTokens?: number): Promise<string> {
   const response = await axios.post<OllamaGenerateResponse>(
     OLLAMA_GENERATE_URL,
     {
       model: OLLAMA_MODEL,
       prompt,
       stream: false,
-      ...GENERATE_OPTIONS,
+      ...generateOptions(maxTokens),
     },
     { signal }
   );
 
   return response.data.response;
+}
+
+/**
+ * Speed pass: processes `prefix` (the stable prompt prefix) so Ollama has
+ * it in its prompt cache before the user's first message. Generates a
+ * single token, which is discarded. Same model and num_ctx as real chat
+ * calls, so it neither reloads the model nor uses a different cache.
+ */
+export async function warmOllamaPrefix(prefix: string, signal?: AbortSignal): Promise<void> {
+  await axios.post(
+    OLLAMA_GENERATE_URL,
+    { model: OLLAMA_MODEL, prompt: prefix, stream: false, ...generateOptions(1) },
+    { signal }
+  );
 }
 
 /**
@@ -103,7 +124,7 @@ export async function streamOllamaResponse(
         model: OLLAMA_MODEL,
         prompt,
         stream: true,
-        ...GENERATE_OPTIONS,
+        ...generateOptions(options.maxTokens),
       }),
       signal: options.signal,
     });

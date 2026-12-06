@@ -9,7 +9,7 @@ See the project's vision doc for the full end-state architecture.
 
 ## Health check (2026-12-05)
 
-- Backend tests: 339 / 339 passing (after Documents v1B + project-only scope)
+- Backend tests: 349 / 349 passing (after the speed pass)
 - `apps/api` production build (`tsc`): clean
 - `apps/web` production build (`tsc -b && vite build`): clean
 - Ollama models installed locally: `llama3.1` (chat), `nomic-embed-text` (embeddings)
@@ -68,6 +68,19 @@ See the project's vision doc for the full end-state architecture.
 - [x] "Relevant Documents" prompt section with document-name citation rule
 - [x] Documents view shows Searchable / Indexing / Not searchable
 - [x] Chat context window raised to 6,144 tokens
+
+### Speed pass v1 (Dec 2026)
+Measured on this Mac (Intel, CPU-only, llama3.1 8B Q4): prompt reading ~26
+tokens/s, generation ~3.9 tokens/s; a cached prompt prefix is reused almost
+for free (3,000 tokens: 116s cold vs 1.7s cached).
+- [x] Project instructions: only the first ~4,000 chars go in every prompt;
+      the rest is indexed and retrieved by relevance ("Relevant Project
+      Instructions"). Fixed ValourTCG/Eryndor overflowing the 6,144-token
+      context. Prompt opening per project: 11k-40k chars → ~7k chars.
+- [x] Stable prompt prefix shared by chat and a new warm-up (`POST /warm`),
+      called when a chat is opened or the agent switched
+- [x] Model keep-alive 30m → 4h (prompt cache survives longer)
+- [x] Per-agent answer caps (LOIS 450, IGNIS 700 tokens) + concise-by-default rule
 
 ### Action Execution Layer v1 (Sept 2026)
 - [x] Typed actions: calendar.create/delete, goal.create/complete/delete, goals.replace, memory.create

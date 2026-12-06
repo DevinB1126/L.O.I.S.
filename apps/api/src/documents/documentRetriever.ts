@@ -144,10 +144,6 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
 
   if (documents.length === 0) return empty;
 
-  const queryWords = queryWordTokens(message);
-  const candidates: RetrievedDocumentChunk[] = [];
-  let searchedDocuments = 0;
-
   // The same file can be uploaded more than once (e.g. globally and into a
   // project). Search one copy per content hash — the project copy when
   // there is one — so duplicates never take up several excerpt slots.
@@ -159,6 +155,8 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
     }
   }
 
+  const sources: ChunkSource[] = [];
+
   for (const document of byContent.values()) {
     const file = readChunkFile(document.id);
 
@@ -166,29 +164,76 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
     // embedding model. Anything else is stale and waits for re-indexing.
     if (!file || file.contentHash !== document.contentHash || file.embeddingModel !== EMBEDDING_MODEL) continue;
 
-    searchedDocuments++;
-    const isProjectDocument = (document.projectId ?? null) !== null;
+    sources.push({
+      id: document.id,
+      name: document.displayName,
+      chunks: file.chunks,
+      boost: (document.projectId ?? null) !== null ? DOCUMENT_RETRIEVAL_CONFIG.PROJECT_BOOST : 0,
+    });
+  }
 
-    for (const chunk of file.chunks) {
+  const { selected, candidateChunks } = rankAndSelectChunks(sources, message, queryVector, {
+    maxChunks,
+    maxChars,
+    maxPerSource: DOCUMENT_RETRIEVAL_CONFIG.MAX_PER_DOCUMENT,
+  });
+
+  return { selected, searchedDocuments: sources.length, candidateChunks };
+}
+
+/** A set of embedded chunks to search — a document, or (see
+ *  projects/projectInstructionsIndex) the overflow of a project's
+ *  instructions. */
+export interface ChunkSource {
+  id: string;
+  name: string;
+  chunks: StoredChunk[];
+  /** Added to every chunk's final score (ranking only, never eligibility). */
+  boost: number;
+}
+
+export interface ChunkSelectionLimits {
+  maxChunks: number;
+  maxChars: number;
+  maxPerSource: number;
+}
+
+/**
+ * Shared scoring + selection: relevance floors, deterministic ranking,
+ * section continuity, relative window, and per-source / count / character
+ * budgets. Used for documents and for project-instruction overflow, so both
+ * follow exactly the same relevance rules.
+ */
+export function rankAndSelectChunks(
+  sources: ChunkSource[],
+  message: string,
+  queryVector: number[] | null,
+  limits: ChunkSelectionLimits
+): { selected: RetrievedDocumentChunk[]; candidateChunks: number } {
+  if (!message || message.trim().length === 0 || sources.length === 0) return { selected: [], candidateChunks: 0 };
+
+  const queryWords = queryWordTokens(message);
+  const candidates: RetrievedDocumentChunk[] = [];
+
+  for (const source of sources) {
+    for (const chunk of source.chunks) {
       const scored = scoreChunk(chunk, queryWords, queryVector);
       if (!scored) continue;
 
-      const final = scored.final + (isProjectDocument ? DOCUMENT_RETRIEVAL_CONFIG.PROJECT_BOOST : 0);
-
       candidates.push({
-        documentId: document.id,
-        documentName: document.displayName,
+        documentId: source.id,
+        documentName: source.name,
         chunkIndex: chunk.index,
-        chunkCount: file.chunks.length,
+        chunkCount: source.chunks.length,
         text: chunk.text,
         start: chunk.start,
         end: chunk.end,
-        score: { lexical: scored.lexical, semantic: scored.semantic, final },
+        score: { lexical: scored.lexical, semantic: scored.semantic, final: scored.final + source.boost },
       });
     }
   }
 
-  // Deterministic order: score, then document id, then chunk position.
+  // Deterministic order: score, then source id, then chunk position.
   candidates.sort((a, b) => {
     if (b.score.final !== a.score.final) return b.score.final - a.score.final;
     if (a.documentId !== b.documentId) return a.documentId.localeCompare(b.documentId);
@@ -203,28 +248,28 @@ export function retrieveRelevantDocumentChunks(options: RetrieveDocumentChunksOp
   const ordered = promoteAdjacentToTop(candidates);
 
   const selected: RetrievedDocumentChunk[] = [];
-  const perDocument = new Map<string, number>();
+  const perSource = new Map<string, number>();
   let used = 0;
   const cutoff = ordered.length > 0 ? ordered[0].score.final - DOCUMENT_RETRIEVAL_CONFIG.RELATIVE_WINDOW : 0;
   const top = ordered[0];
 
   for (const candidate of ordered) {
-    if (selected.length >= maxChunks) break;
+    if (selected.length >= limits.maxChunks) break;
     if (candidate.score.final < cutoff && !isAdjacent(candidate, top)) continue;
 
-    const fromThisDocument = perDocument.get(candidate.documentId) ?? 0;
-    if (fromThisDocument >= DOCUMENT_RETRIEVAL_CONFIG.MAX_PER_DOCUMENT) continue;
+    const fromThisSource = perSource.get(candidate.documentId) ?? 0;
+    if (fromThisSource >= limits.maxPerSource) continue;
 
     // Higher-ranked excerpts get strict priority: once the budget is full,
     // stop rather than hunting for a smaller lower-ranked one.
-    if (used + candidate.text.length > maxChars) break;
+    if (used + candidate.text.length > limits.maxChars) break;
 
     selected.push(candidate);
-    perDocument.set(candidate.documentId, fromThisDocument + 1);
+    perSource.set(candidate.documentId, fromThisSource + 1);
     used += candidate.text.length;
   }
 
-  return { selected, searchedDocuments, candidateChunks: candidates.length };
+  return { selected, candidateChunks: candidates.length };
 }
 
 // One entry per meaningful word in the question, each holding that word's
@@ -307,7 +352,10 @@ function scoreChunk(
  * so a section split across two chunks reads as one passage. Returns ""
  * when nothing was retrieved, so the caller can omit the section entirely.
  */
-export function formatRetrievedDocumentChunks(chunks: RetrievedDocumentChunk[]): string {
+export function formatRetrievedDocumentChunks(
+  chunks: RetrievedDocumentChunk[],
+  labelFor: (chunk: RetrievedDocumentChunk) => string = (c) => `[Document: "${c.documentName}"]`
+): string {
   if (chunks.length === 0) return "";
 
   const groups: RetrievedDocumentChunk[][] = [];
@@ -341,7 +389,7 @@ export function formatRetrievedDocumentChunks(chunks: RetrievedDocumentChunk[]):
           text += "\n" + next.text.trim();
         }
       }
-      return `[Document: "${ordered[0].documentName}"]\n${text}`;
+      return `${labelFor(ordered[0])}\n${text}`;
     })
     .join("\n\n");
 }

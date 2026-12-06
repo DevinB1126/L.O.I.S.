@@ -1,6 +1,6 @@
 import { loisAgent } from "../agents/lois";
 import { ignisAgent } from "../agents/ignis";
-import { AgentName, buildAgentPrompt } from "../agents/agentPrompt";
+import { AgentName, buildAgentPrompt, getAgentPersona } from "../agents/agentPrompt";
 import { streamOllamaResponse, StreamOptions } from "../providers/ollamaProvider";
 import { assembleAgentContext } from "../conversations/agentContext";
 import type { RequestTimer } from "../perf/requestTimer";
@@ -80,7 +80,12 @@ export async function streamAgentResponse(
   const result = await scheduleOllamaTask(
     "chat-stream",
     OllamaPriority.HIGH,
-    (signal) => streamOllamaResponse(prompt, timedOnChunk, { ...options, signal }),
+    (signal) =>
+      streamOllamaResponse(prompt, timedOnChunk, {
+        ...options,
+        signal,
+        maxTokens: getAgentPersona(agent).maxResponseTokens,
+      }),
     { externalSignal: options?.signal }
   );
   timer?.mark("ollamaGeneration");

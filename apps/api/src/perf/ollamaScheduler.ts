@@ -75,7 +75,8 @@ export type OllamaTaskType =
   | "query-embedding" // embedText for the CURRENT user message during retrieval
   | "memory-extraction" // askOllama inside extractMemoryCandidates (background)
   | "memory-embed" // embedText/embedTexts for saving/backfilling memory vectors (background)
-  | "document-embed"; // Documents v1B: embedTexts for document chunk indexing (background)
+  | "document-embed" // Documents v1B: embedTexts for document chunk indexing (background)
+  | "prompt-warmup"; // Speed pass: pre-reads the stable prompt prefix into Ollama's cache (background)
 
 type Lane = "generate" | "embed";
 
@@ -88,6 +89,7 @@ const TASK_LANE: Record<OllamaTaskType, Lane> = {
   "chat-generate": "generate",
   "chat-stream": "generate",
   "memory-extraction": "generate",
+  "prompt-warmup": "generate",
   "query-embedding": "embed",
   "memory-embed": "embed",
   "document-embed": "embed",

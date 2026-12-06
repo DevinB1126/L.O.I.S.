@@ -17,7 +17,10 @@ export const PERF_CONFIG = {
    *  pauses mid-conversation. 30 minutes keeps both the chat model and
    *  the embedding model warm across a realistic working session without
    *  pinning them in memory indefinitely if LOIS is left idle overnight. */
-  MODEL_KEEP_ALIVE: "30m",
+  /** Speed pass: raised from 30m. Unloading drops Ollama's prompt cache,
+   *  and re-reading a project's prompt prefix costs minutes on CPU (~26
+   *  tokens/s measured). Holds ~6 GB of RAM while loaded. */
+  MODEL_KEEP_ALIVE: "4h",
 
   // ============================================================
   // Generation parameters (Objective 14/15)

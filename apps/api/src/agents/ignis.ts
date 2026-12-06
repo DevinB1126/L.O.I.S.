@@ -1,6 +1,6 @@
 import { askOllama } from "../providers/ollamaProvider";
 import { assembleAgentContext } from "../conversations/agentContext";
-import { buildAgentPrompt } from "./agentPrompt";
+import { buildAgentPrompt, getAgentPersona } from "./agentPrompt";
 import type { RequestTimer } from "../perf/requestTimer";
 import { scheduleOllamaTask, OllamaPriority } from "../perf/ollamaScheduler";
 
@@ -15,7 +15,9 @@ export async function ignisAgent(message: string, conversationId?: string, timer
   // Ollama Scheduler v1 (Objective 10) — same HIGH-priority path as LOIS's
   // /chat handler and both agents' streaming route, so no agent can bypass
   // the scheduler.
-  const reply = await scheduleOllamaTask("chat-generate", OllamaPriority.HIGH, (signal) => askOllama(prompt, signal));
+  const reply = await scheduleOllamaTask("chat-generate", OllamaPriority.HIGH, (signal) =>
+    askOllama(prompt, signal, getAgentPersona("ignis").maxResponseTokens)
+  );
   timer?.mark("ollamaGeneration");
 
   return reply;

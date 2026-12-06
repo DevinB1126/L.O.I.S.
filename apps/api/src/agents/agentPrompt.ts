@@ -36,11 +36,17 @@ interface AgentPersona {
   name: AgentName;
   displayName: string;
   systemInstructions: string;
+  /** Speed pass: answer-length cap (num_predict). Generation runs at ~4
+   *  tokens/s on CPU, so every 100 tokens is ~25s. LOIS answers are
+   *  conversational and kept short; IGNIS keeps a higher cap so code isn't
+   *  cut off mid-block. */
+  maxResponseTokens: number;
 }
 
 const LOIS_PERSONA: AgentPersona = {
   name: "lois",
   displayName: "LOIS",
+  maxResponseTokens: 450,
   systemInstructions: `You are LOIS, the Limitless Operational Intelligence System.
 
 You are Devin's primary personal AI assistant.
@@ -66,6 +72,7 @@ Always refer to your user as Devin unless explicitly told otherwise.`,
 const IGNIS_PERSONA: AgentPersona = {
   name: "ignis",
   displayName: "IGNIS",
+  maxResponseTokens: 700,
   systemInstructions: `You are IGNIS, Devin's execution, engineering, and automation AI.
 
 You were created by Devin Burnley.
@@ -155,7 +162,11 @@ const SHARED_TASK_INSTRUCTIONS = `TASK EXECUTION RULES — apply to every respon
 8. If Devin asks something you already answered earlier in this
    conversation, answer it again from the context above as it is NOW —
    memories and document excerpts may have changed since. Never copy or
-   lightly reword your earlier reply.`;
+   lightly reword your earlier reply.
+
+9. Default to concise answers: lead with the answer and keep it to what
+   was asked. Go longer only when Devin asks for detail or the task itself
+   needs it (code, a document, a step-by-step plan).`;
 
 // Projects v1A (Objective 10) — LOIS and IGNIS share the same project
 // context; this shape carries a project's identity into the prompt
@@ -165,15 +176,23 @@ const SHARED_TASK_INSTRUCTIONS = `TASK EXECUTION RULES — apply to every respon
 export interface ProjectPromptContext {
   name: string;
   description: string;
+  /** The instructions included verbatim in every prompt — the full text,
+   *  or its head when the instructions are long (projectInstructions.ts). */
   instructions: string;
+  /** True when `instructions` is only the head; the rest is retrieved per
+   *  request into "Relevant Project Instructions". */
+  instructionsTruncated?: boolean;
 }
 
 function buildProjectSection(project: ProjectPromptContext | null | undefined): string {
   if (!project) return "";
 
   const description = project.description ? `Description: ${project.description}\n` : "";
+  const continued = project.instructionsTruncated
+    ? `(These instructions are long. The parts relevant to each request appear under "Relevant Project Instructions" in the context below — follow those too.)\n`
+    : "";
   const instructions = project.instructions
-    ? `Instructions (follow these while working in this project):\n${project.instructions}\n`
+    ? `Instructions (follow these while working in this project):\n${project.instructions}\n${continued}`
     : "";
 
   return `=== PROJECT CONTEXT ===
@@ -191,6 +210,27 @@ ${description}${instructions}Treat this project's context as authoritative for t
 // message — Objective A2's own worked example, adapted to this plain-text
 // block style rather than literal XML (an equally clear, and more
 // consistent with this codebase's existing plain-language prompt style).
+/**
+ * The part of the prompt that is identical for every request from this
+ * agent in this project: persona, shared rules, project context. It comes
+ * first so Ollama's prompt cache can reuse it across messages (measured:
+ * a cached 3,000-token prefix costs ~1.7s instead of ~116s on CPU), and the
+ * warm-up endpoint sends exactly this string — buildAgentPrompt uses this
+ * same function, so the two can never drift apart.
+ */
+export function buildStablePromptPrefix(agent: AgentName, project?: ProjectPromptContext | null): string {
+  const persona = getAgentPersona(agent);
+  const projectSection = buildProjectSection(project);
+
+  return `=== SYSTEM ===
+${persona.systemInstructions}
+
+${SHARED_TASK_INSTRUCTIONS}
+
+${projectSection}=== MEMORY & CONTEXT ===
+`;
+}
+
 export function buildAgentPrompt(
   agent: AgentName,
   message: string,
@@ -201,13 +241,7 @@ export function buildAgentPrompt(
   const persona = getAgentPersona(agent);
   const projectSection = buildProjectSection(project);
 
-  const prompt = `=== SYSTEM ===
-${persona.systemInstructions}
-
-${SHARED_TASK_INSTRUCTIONS}
-
-${projectSection}=== MEMORY & CONTEXT ===
-${memoryContext}
+  const prompt = `${buildStablePromptPrefix(agent, project)}${memoryContext}
 
 === RECENT CONVERSATION ===
 ${historyText}

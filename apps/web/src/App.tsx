@@ -6,6 +6,7 @@ import { useVoice } from "./hooks/useVoice";
 import { useChat } from "./hooks/useChat";
 import { useDocuments } from "./hooks/useDocuments";
 import { useGlobalConversation } from "./hooks/useGlobalConversation";
+import { warmPrompt } from "./services/api";
 import { BackgroundScene } from "./components/hud/BackgroundScene";
 import { LeftRail } from "./components/hud/LeftRail";
 import { CenterStage } from "./components/hud/CenterStage";
@@ -61,6 +62,12 @@ function App() {
   const documents = useDocuments();
   const voice = useVoice(agent);
   const globalConversationId = useGlobalConversation();
+
+  // Speed pass — warm the global chat's prompt prefix while on the Chat
+  // view (project chats warm their own; see ProjectChatView).
+  useEffect(() => {
+    if (activeView === "chat") warmPrompt(agent, null);
+  }, [agent, activeView]);
   const chat = useChat({
     agent,
     conversationId: globalConversationId,

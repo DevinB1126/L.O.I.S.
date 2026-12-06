@@ -72,25 +72,54 @@ export function isDocumentIndexStale(record: PublicDocumentRecord): boolean {
 const pending = new Map<string, Promise<IndexOutcome>>();
 let tail: Promise<unknown> = Promise.resolve();
 
-/** Queues a document for indexing. Never throws; resolves with the outcome. */
-export function indexDocument(documentId: string): Promise<IndexOutcome> {
-  const existing = pending.get(documentId);
+/**
+ * Runs an indexing job through the shared serialized queue. Jobs with the
+ * same key are coalesced while queued/running. Never throws. Also used for
+ * project-instruction indexing (projects/projectInstructionsIndex), so all
+ * chunk embedding work runs one job at a time.
+ */
+export function enqueueIndexJob(key: string, run: () => Promise<IndexOutcome>): Promise<IndexOutcome> {
+  const existing = pending.get(key);
   if (existing) return existing;
 
   const job = tail
     .catch(() => undefined)
-    .then(() => runIndexJob(documentId))
+    .then(run)
     .catch((error: unknown): IndexOutcome => {
-      console.error(`[documents] unexpected indexing error for ${documentId.slice(0, 8)}:`, error);
+      console.error(`[documents] unexpected indexing error for ${key.slice(0, 16)}:`, error);
       return "failed";
     })
     .finally(() => {
-      pending.delete(documentId);
+      pending.delete(key);
     });
 
-  pending.set(documentId, job);
+  pending.set(key, job);
   tail = job;
   return job;
+}
+
+/** Queues a document for indexing. Never throws; resolves with the outcome. */
+export function indexDocument(documentId: string): Promise<IndexOutcome> {
+  return enqueueIndexJob(documentId, () => runIndexJob(documentId));
+}
+
+/** Embeds chunk texts in small batches (see EMBED_BATCH_SIZE) through the
+ *  scheduler's BACKGROUND lane. Throws on failure. */
+export async function embedChunkTexts(texts: string[]): Promise<number[][]> {
+  const vectors: number[][] = [];
+
+  for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
+    const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
+    const result = await embed(batch);
+
+    if (result.length !== batch.length) {
+      throw new Error(`embedding returned ${result.length} vectors for ${batch.length} chunks`);
+    }
+
+    vectors.push(...result);
+  }
+
+  return vectors;
 }
 
 /** Fire-and-forget wrapper for routes: logs, never rejects. */
@@ -115,16 +144,8 @@ async function runIndexJob(documentId: string): Promise<IndexOutcome> {
   const stored: StoredChunk[] = [];
 
   try {
-    for (let i = 0; i < chunks.length; i += EMBED_BATCH_SIZE) {
-      const batch = chunks.slice(i, i + EMBED_BATCH_SIZE);
-      const vectors = await embed(batch.map((c) => c.text));
-
-      if (vectors.length !== batch.length) {
-        throw new Error(`embedding returned ${vectors.length} vectors for ${batch.length} chunks`);
-      }
-
-      batch.forEach((chunk, j) => stored.push({ ...chunk, embedding: vectors[j] }));
-    }
+    const vectors = await embedChunkTexts(chunks.map((c) => c.text));
+    chunks.forEach((chunk, j) => stored.push({ ...chunk, embedding: vectors[j] }));
   } catch (error) {
     const reason = describeError(error);
     console.warn(`[documents] indexing failed for ${documentId.slice(0, 8)}: ${reason}`);

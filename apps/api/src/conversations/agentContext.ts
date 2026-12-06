@@ -6,6 +6,9 @@ import type { ProjectPromptContext } from "../agents/agentPrompt";
 import { retrieveRelevantDocumentChunks, formatRetrievedDocumentChunks } from "../documents/documentRetriever";
 import { requestsGlobalScope } from "./scopeIntent";
 import { dropRepeatedExchanges } from "./historyFilter";
+import { splitProjectInstructions } from "../projects/projectInstructions";
+import { retrieveProjectInstructionExcerpts, formatInstructionExcerpts } from "../projects/projectInstructionsIndex";
+import type { Project } from "../projects/projectService";
 import type { RequestTimer } from "../perf/requestTimer";
 
 // Projects v1A — Objective 12/13's context assembly, adapted to this
@@ -125,6 +128,14 @@ ${documentText}
 `
     : "";
 
+  // Speed pass: long project instructions — only the head is in the stable
+  // prompt prefix; the parts of the rest relevant to this message are
+  // retrieved here (same query vector, purely local).
+  const instructionExcerpts = project ? retrieveProjectInstructionExcerpts(message, project, queryVector) : [];
+  const instructionSection = instructionExcerpts.length
+    ? `\nRelevant Project Instructions (more of this project's instructions, selected for this request — follow them):\n${formatInstructionExcerpts(instructionExcerpts)}\n`
+    : "";
+
   const historyText = conversation
     ? formatConversationHistory(dropRepeatedExchanges(conversation.messages, message))
     : formatLegacyRecentConversations(data.conversations);
@@ -154,7 +165,7 @@ ${includeGlobal ? formatRetrievedMemories(globalSelected) : "- Not searched: thi
 ${projectMemorySection}
 Calendar:
 ${data.calendar.length > 0 ? data.calendar.slice(-5).map((e) => `- ${e.title} (${e.dateText}, ${e.timeText})`).join("\n") : "- None"}
-${documentSection}`;
+${instructionSection}${documentSection}`;
 
   logContextDebug(
     projectId,
@@ -167,7 +178,8 @@ ${documentSection}`;
   console.log(
     `[document-context] scope=${includeGlobal ? (projectId ? "project+global" : "global") : "project-only"} ` +
       `searchedDocuments=${documentResult.searchedDocuments} ` +
-      `candidateChunks=${documentResult.candidateChunks} selected=${documentResult.selected.length}` +
+      `candidateChunks=${documentResult.candidateChunks} selected=${documentResult.selected.length} ` +
+      `instructionExcerpts=${instructionExcerpts.length}` +
       (documentResult.selected.length > 0
         ? ` top=${documentResult.selected.map((c) => c.score.final.toFixed(2)).join(",")}`
         : "")
@@ -176,9 +188,21 @@ ${documentSection}`;
   return {
     memoryContext,
     historyText,
-    project: project ? { name: project.name, description: project.description, instructions: project.instructions } : null,
+    project: project ? projectPromptContextFor(project) : null,
     projectId,
     conversation,
+  };
+}
+
+/** The project block for the prompt: identity plus the instructions head.
+ *  Exported so the warm-up endpoint builds the identical prompt prefix. */
+export function projectPromptContextFor(project: Project): ProjectPromptContext {
+  const { head, rest } = splitProjectInstructions(project.instructions);
+  return {
+    name: project.name,
+    description: project.description,
+    instructions: head,
+    instructionsTruncated: rest.trim().length > 0,
   };
 }
 

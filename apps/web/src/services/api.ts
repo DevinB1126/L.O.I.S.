@@ -123,6 +123,18 @@ export interface StreamedActionSummary {
   domain: "calendar" | "goals" | "memory";
 }
 
+// Speed pass — asks the backend to pre-load this chat's fixed prompt prefix
+// into Ollama's prompt cache, so the first message doesn't pay for reading
+// it (minutes on CPU for long project instructions). Fire-and-forget: the
+// backend responds immediately and failures are irrelevant to the UI.
+export function warmPrompt(agent: Agent, projectId: string | null): void {
+  fetch(`${API_BASE}/warm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agent, projectId }),
+  }).catch(() => undefined);
+}
+
 // Opens the streaming chat response and hands back the raw reader, exactly
 // as App.tsx used to consume it inline. The streaming protocol itself is
 // intentionally left untouched here (hardening is a separate v1.1 task) —

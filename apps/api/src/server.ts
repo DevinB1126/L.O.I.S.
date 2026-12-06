@@ -38,6 +38,12 @@ import {
 import { MAX_DOCUMENT_SIZE_BYTES, MAX_DOCUMENT_SIZE_MB, isSupportedExtension } from "./documents/documentConfig";
 import { indexDocumentAsync, backfillDocumentIndex } from "./documents/documentIndexer";
 import {
+  indexProjectInstructionsAsync,
+  deleteProjectInstructionsIndex,
+  backfillProjectInstructionsIndex
+} from "./projects/projectInstructionsIndex";
+import { warmPromptPrefix } from "./perf/promptWarmup";
+import {
   initProjectStorage,
   listProjects,
   getProjectById,
@@ -353,6 +359,10 @@ app.post("/projects", (req, res) => {
     return res.status(400).json({ error: "Project name cannot be empty or too long." });
   }
 
+  // Speed pass — index the part of long instructions that doesn't fit in
+  // the prompt head (no-op for short instructions). Background.
+  indexProjectInstructionsAsync(result.project.id);
+
   res.status(201).json({ success: true, project: result.project });
 });
 
@@ -403,6 +413,10 @@ app.patch("/projects/:id", (req, res) => {
     return res.status(400).json({ error: `Invalid ${result.reason.replace("invalid_", "")}` });
   }
 
+  if (updates.instructions !== undefined) {
+    indexProjectInstructionsAsync(result.project.id);
+  }
+
   res.json({ success: true, project: result.project });
 });
 
@@ -435,6 +449,7 @@ app.delete("/projects/:id", (req, res) => {
   const returnedChatCount = removeAllFromProject(req.params.id);
   const returnedDocumentCount = removeAllDocumentsFromProject(req.params.id);
   deleteProject(req.params.id);
+  deleteProjectInstructionsIndex(req.params.id);
 
   res.json({ success: true, chatsReturnedToGlobal: returnedChatCount, documentsReturnedToGlobal: returnedDocumentCount });
 });
@@ -711,6 +726,34 @@ app.delete("/documents/:id", (req, res) => {
   }
 
   res.json({ success: true });
+});
+
+// Speed pass — the frontend calls this when a chat is opened (or the agent
+// is switched) so the stable prompt prefix is already in Ollama's prompt
+// cache before the first message. Responds immediately; the warm-up itself
+// runs in the background at the lowest priority.
+app.post("/warm", (req, res) => {
+  const { agent, projectId } = (req.body ?? {}) as { agent?: unknown; projectId?: unknown };
+
+  if (agent !== "lois" && agent !== "ignis") {
+    return res.status(400).json({ error: "agent must be 'lois' or 'ignis'" });
+  }
+
+  const targetProjectId = typeof projectId === "string" && projectId.length > 0 ? projectId : null;
+
+  if (targetProjectId && !getProjectById(targetProjectId)) {
+    return res.status(404).json({ error: "Project not found" });
+  }
+
+  // ?wait=1 (diagnostics): respond with the outcome once the warm-up ends.
+  if (req.query.wait === "1") {
+    const started = Date.now();
+    void warmPromptPrefix(agent, targetProjectId).then((result) => res.json({ result, ms: Date.now() - started }));
+    return;
+  }
+
+  void warmPromptPrefix(agent, targetProjectId);
+  res.status(202).json({ accepted: true });
 });
 
 app.post("/chat/stream", async (req, res) => {
@@ -1143,5 +1186,11 @@ app.listen(PORT, () => {
   // previous indexing failure). Fire-and-forget, BACKGROUND priority.
   backfillDocumentIndex().catch((error: unknown) => {
     console.error("[documents] startup index backfill failed:", error);
+  });
+
+  // Speed pass — index long project instructions' overflow (new or changed
+  // since last run). Fire-and-forget, BACKGROUND priority.
+  backfillProjectInstructionsIndex().catch((error: unknown) => {
+    console.error("[project-instructions] startup backfill failed:", error);
   });
 });
